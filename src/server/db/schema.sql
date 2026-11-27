@@ -88,6 +88,65 @@ CREATE TABLE IF NOT EXISTS costs (
   UNIQUE (code, effective_from)
 );
 
+-- Packaging per shipped packet: material, tape, label. Dated like a cost: each change
+-- is a new row, and a packet uses the row in force on its sale date, so a change never
+-- re-prices packets sent before it. A database always has a row from the start (db.js).
+CREATE TABLE IF NOT EXISTS packaging_costs (
+  effective_from TEXT PRIMARY KEY,
+  paise          INTEGER NOT NULL CHECK (paise >= 0),
+  note           TEXT,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Money the business spends that no payment file shows, entered by the seller: loan
+-- EMIs, ads paid by topping up a wallet, rent, staff, bills (metrics/otherCosts.js).
+-- One row per cost, paid once on start_date or again every day, week or month from
+-- it: `times` payments, or until end_date, or until the seller stops it. A loan also
+-- keeps what it put in the bank (borrowed_paise): only what its EMIs add up to above
+-- that is a cost; the rest pays the loan back. While that amount is not known (NULL)
+-- the EMIs count only in the profit after EMI. platform NULL = the whole business.
+CREATE TABLE IF NOT EXISTS other_costs (
+  id             INTEGER PRIMARY KEY,
+  kind           TEXT NOT NULL,
+  label          TEXT NOT NULL,
+  platform       TEXT,
+  amount_paise   INTEGER NOT NULL CHECK (amount_paise > 0),
+  start_date     TEXT NOT NULL,
+  repeats        TEXT NOT NULL DEFAULT 'once',
+  times          INTEGER CHECK (times > 0),
+  end_date       TEXT,
+  borrowed_paise INTEGER CHECK (borrowed_paise >= 0),
+  note           TEXT,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Bank payments as the platform's own payments list shows them, read from the page
+-- every night (metrics/payouts.js): what each payment was made of and what reached
+-- the bank. Meesho's list has the loan settlements (Instant Cash repayments taken
+-- out of the payout) that the payment Excel never shows. Amounts are signed the way
+-- they move the payment: recoveries negative. Columns Meesho adds later land in
+-- other_json (name → paise) and other_paise, so every amount on the page is kept.
+CREATE TABLE IF NOT EXISTS payouts (
+  id                     INTEGER PRIMARY KEY,
+  platform               TEXT NOT NULL CHECK (platform IN ('flipkart', 'meesho')),
+  payment_date           TEXT NOT NULL,
+  ref                    TEXT NOT NULL DEFAULT '',
+  order_paise            INTEGER NOT NULL DEFAULT 0,
+  ads_paise              INTEGER NOT NULL DEFAULT 0,
+  program_cost_paise     INTEGER NOT NULL DEFAULT 0,
+  loan_paise             INTEGER NOT NULL DEFAULT 0,
+  referral_paise         INTEGER NOT NULL DEFAULT 0,
+  program_benefits_paise INTEGER NOT NULL DEFAULT 0,
+  other_paise            INTEGER NOT NULL DEFAULT 0,
+  other_json             TEXT,
+  net_paise              INTEGER NOT NULL,
+  source                 TEXT NOT NULL,
+  first_read_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  read_at                TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (platform, payment_date, ref)
+);
+
 -- ─── Stock ─────────────────────────────────────────────────────────────────────
 
 -- A physical piece on the shelf: one design in one size.

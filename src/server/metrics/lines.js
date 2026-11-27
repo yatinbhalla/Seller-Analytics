@@ -1,8 +1,9 @@
 import { getSetting } from '../db/db.js';
+import { packagingOn, packagingRates } from './packaging.js';
 
 /**
  * Every order line with everything known about it: catalog, cost in force on its
- * date, settlement, return, and whether it carries its packet's ₹7.
+ * date, settlement, return, and whether it carries its packet's packaging.
  *
  * This is the one query the dashboard's numbers come from. economics.js turns each
  * line into payout, profit and return cost; aggregate.js rolls lines up.
@@ -16,7 +17,7 @@ import { getSetting } from '../db/db.js';
  * count.
  *
  * A line from an orders report (source 'order_report') is an order line like an
- * invoice's: it moves stock and carries its packet's ₹7. It has no GST split, so it
+ * invoice's: it moves stock and carries its packet's packaging. It has no GST split, so it
  * is also flagged invoice_missing and estimated; line_source says 'order'. Flipkart's
  * report has no price (stored as 0), so its price comes from the payment file.
  *
@@ -193,8 +194,11 @@ export function filterLines(lines, { platforms, categoryId, productId, code } = 
 }
 
 export function economicsContext(db) {
+  const packaging = packagingRates(db);
   return {
-    packagingPaise: Number(getSetting(db, 'packaging_paise')),
+    // Packaging is dated: a packet pays the figure in force on its sale date.
+    packaging,
+    packetOn: (date) => packagingOn(packaging, date),
     defaultCondition: getSetting(db, 'default_return_condition'),
     windowDays: Number(getSetting(db, 'estimate_window_days')),
     gstMode: getSetting(db, 'gst_mode') || 'ignore',

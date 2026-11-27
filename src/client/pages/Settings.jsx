@@ -27,7 +27,7 @@ export default function Settings() {
       {tab === 'costs' && <Costs />}
       {tab === 'mapping' && <Mapping />}
       {tab === 'recipes' && <Recipes />}
-      {tab === 'general' && <General />}
+      {tab === 'general' && <><Packaging /><General /></>}
       {tab === 'backups' && <Backups />}
     </div>
   );
@@ -95,7 +95,7 @@ function Costs() {
         <Input placeholder="Search code or product" value={q} onChange={(e) => setQ(e.target.value)} />
         <Button onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add a new SKU code'}</Button>
         <Button variant="ghost" onClick={sync}>Sync from listers</Button>
-        <span className="text-xs text-muted">{n(data.length)} codes · cost is per unit as sold (a 4-pack costs 4 pieces); ₹7 packaging is added per packet</span>
+        <span className="text-xs text-muted">{n(data.length)} codes · cost is per unit as sold (a 4-pack costs 4 pieces); packaging is added per packet, as set under General</span>
       </div>
       {adding && <AddCode onDone={() => { setAdding(false); reload(); }} />}
 
@@ -351,6 +351,71 @@ function Recipes() {
 
 // ─── General ───────────────────────────────────────────────────────────────────
 
+/** Packaging per packet, dated like a cost: a change applies to packets from its date. */
+function Packaging() {
+  const { data, error, reload } = useApi('/settings/packaging');
+  const [edit, setEdit] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [err, setErr] = useState(null);
+  if (!data) return <><ErrorBox error={error} />{!error && <Empty>Loading…</Empty>}</>;
+  const inForce = data.filter((r) => r.from <= today()).at(-1) || data[0];
+  const save = async () => {
+    setErr(null);
+    try {
+      await api('/settings/packaging', { method: 'POST', body: { rupees: edit.rupees, effectiveFrom: edit.from, note: edit.note || null } });
+      setMsg(`Packaging ₹${edit.rupees} per packet from ${niceDate(edit.from)}. Packets sold before that keep their figure.`);
+      setEdit(null);
+      reload();
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+  const remove = async (r) => {
+    if (!window.confirm(`Remove ${rs(r.paise, { exact: true })} from ${niceDate(r.from)}? Packets from that date go back to the figure before it.`)) return;
+    setErr(null);
+    try {
+      await api(`/settings/packaging/${r.from}`, { method: 'DELETE' });
+      setMsg(null);
+      reload();
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+  return (
+    <Card className="mb-4" title="Packaging per shipped packet"
+      action={!edit && <Button onClick={() => setEdit({ rupees: inForce ? inForce.paise / 100 : '', from: today(), note: '' })}>Change packaging</Button>}>
+      <ErrorBox error={err} />
+      {msg && <div className="mb-3"><Status kind="good">{msg}</Status></div>}
+      <p className="mb-3 max-w-2xl text-xs text-muted">
+        Material, tape, label. Charged once per packet, returned or not. Each packet pays the figure in force on its sale date, so a change never re-prices packets sent before it.
+      </p>
+      <table className="data max-w-2xl">
+        <tbody>
+          {[...data].reverse().map((r) => (
+            <tr key={r.from}>
+              <td className="whitespace-nowrap">{r.from === '2000-01-01' ? 'From the start' : `From ${niceDate(r.from)}`}{r === inForce && <span className="ml-2 text-xs text-muted">in force today</span>}</td>
+              <td className="r">{rs(r.paise, { exact: true })}</td>
+              <td className="text-ink-2">{r.note || ''}</td>
+              <td className="r">{r !== data[0] && <Button variant="ghost" onClick={() => remove(r)}>Remove</Button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {edit && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm">New figure ₹</span>
+          <Input type="number" min="0" step="0.5" value={edit.rupees} onChange={(e) => setEdit({ ...edit, rupees: e.target.value })} className="w-28" />
+          <span className="text-sm">for packets from</span>
+          <Input type="date" value={edit.from} onChange={(e) => setEdit({ ...edit, from: e.target.value })} />
+          <Input placeholder="Why (optional)" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />
+          <Button variant="primary" onClick={save}>Save</Button>
+          <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function General() {
   const { data, reload } = useApi('/settings');
   const [draft, setDraft] = useState(null);
@@ -375,9 +440,6 @@ function General() {
       <ErrorBox error={err} />
       {msg && <div className="mb-3"><Status kind="good">{msg}</Status></div>}
       <div className="grid max-w-2xl gap-3 text-sm">
-        <Field label="Packaging per shipped packet (₹)" hint="Material, tape, label. Charged once per packet — returned or not.">
-          <Input type="number" min="0" step="0.5" value={Number(v.packaging_paise) / 100} onChange={(e) => set('packaging_paise', Math.round(Number(e.target.value) * 100))} className="w-28" />
-        </Field>
         <Field label="GST in profit" hint="Off: GST collected on sales is taken as offset by the input credit you claim on purchases. On: each kept sale's GST is taken off profit.">
           <Select value={v.gst_mode} onChange={(e) => set('gst_mode', e.target.value)}>
             <option value="ignore">Off — offset by input credit on purchases</option>

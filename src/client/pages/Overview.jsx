@@ -33,6 +33,14 @@ export default function Overview() {
     );
   }
   const toCome = due ? due.notDue.paise + due.dueNow.paise : null;
+  // Other costs paid in the range (loan interest, ads by wallet, rent…), entered by the seller.
+  const oc = data.otherCosts;
+  const after = oc?.counted ? oc.profitAfter : null;
+  // Every EMI in full, Meesho's loan settlements too: what is left to keep.
+  const emi = data.emi;
+  const afterEmi = emi?.total ? (
+    <div><Link to="/payments" className="underline">{rs(emi.profitAfter)} after {rs(emi.total)} EMIs</Link></div>
+  ) : null;
   const high = alerts?.counts.high || 0;
   const medium = alerts?.counts.medium || 0;
   const overdue = due?.overdue.lines || 0;
@@ -44,7 +52,32 @@ export default function Overview() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile tone="green" label="Money received" value={rs(m.net)} sub={`${n(m.payments)} payments`} />
-        <Tile tone={m.profit < 0 ? 'red' : 'teal'} label="Profit from payments" value={rs(m.profit)} sub={m.margin == null ? '—' : `${pct(m.margin)} of money received`} />
+        {after == null ? (
+          <Tile
+            tone={m.profit < 0 ? 'red' : 'teal'}
+            label="Profit from payments"
+            value={rs(m.profit)}
+            sub={
+              <>
+                {m.margin == null ? '—' : `${pct(m.margin)} of money received`}
+                {oc && !oc.entered && <> · <Link to="/payments/costs" className="underline">add EMIs, rent and other costs</Link></>}
+                {afterEmi}
+              </>
+            }
+          />
+        ) : (
+          <Tile
+            tone={after < 0 ? 'red' : 'teal'}
+            label="Profit after other costs"
+            value={rs(after)}
+            sub={
+              <>
+                <Link to="/payments/costs" className="underline">{rs(m.profit)} from payments, less {rs(oc.cost)} other costs</Link>
+                {afterEmi}
+              </>
+            }
+          />
+        )}
         <Tile tone="amber" label="Money to come" value={toCome == null ? '…' : rs(toCome)} sub={due ? `${n(due.notDue.lines + due.dueNow.lines)} orders not paid yet` : ''} />
         <Tile
           tone={high ? 'red' : medium || overdue ? 'amber' : 'green'}

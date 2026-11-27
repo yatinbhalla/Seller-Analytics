@@ -1,5 +1,8 @@
 import { localToday } from '../lib/today.js';
 import { economicsContext, loadLines } from './lines.js';
+import { packagingRates, packetsLabel } from './packaging.js';
+import { nextEmi, otherCostSteps, otherCostsIn } from './otherCosts.js';
+import { bankSide, isOrderLine } from './payouts.js';
 
 /**
  * Profit from the payments actually received, one payment at a time, on the day it
@@ -123,6 +126,7 @@ export function loadPayments(db) {
     const taxBack = -s.tax_withheld_paise;
     let cost = 0;
     let packet = 0;
+    let packetFrom = null;
     let gst = 0;
     let costMissing = false;
     let restocked = false;
@@ -140,7 +144,12 @@ export function loadPayments(db) {
       costMissing = cost == null;
       if (!st.packet) {
         st.packet = true;
-        packet = line.first_in_shipment ? ctx.packagingPaise : 0;
+        // The packaging in force when the packet was sent, not when it was paid.
+        if (line.first_in_shipment) {
+          const rate = ctx.packetOn(line.sale_date);
+          packet = rate.paise;
+          packetFrom = rate.from;
+        }
       }
       if (ctx.gstMode === 'deduct_output') {
         const owed = kind === 'sale' ? line.tax_paise || 0 : 0;
@@ -180,6 +189,7 @@ export function loadPayments(db) {
       received: s.net_paise + taxBack,
       cost,
       packet,
+      packetFrom,
       gst,
       restocked,
       costMissing,
@@ -402,6 +412,11 @@ function skuRows(events, payouts) {
  * it adds up. The platform and category filters apply; the date range does not. Each
  * sale is compared with its SKU's usual payout over all its payments, so a quiet day
  * still has something to compare with. prev and next are the neighbouring payment days.
+ *
+ * Each bank payment carries, when the platform's payments list was read for that day
+ * (payouts.js), what the list says: the loan settlement taken out of it and the amount
+ * that reached the bank (toBank), and gap, the payment file's lines less the list's
+ * amount before the loan (0 when they agree to the paisa).
  */
 export function paymentDay(db, date, f = {}) {
   const all = loadPayments(db);
@@ -411,20 +426,48 @@ export function paymentDay(db, date, f = {}) {
   const byOrder = byOrderOf(all);
   const total = finishMoney(events.reduce(addPayment, emptyMoney()));
   const days = [...new Set(scoped.map((e) => e.date).filter(Boolean))].sort();
+  const side = bankSide(db, events, { ...f, from: date, to: date });
+  const lists = side.payouts;
   // One bank payment per platform and reference (NEFT / UTR); Shopsy is paid with Flipkart.
-  const bankKey = (e) => `${e.platform === 'meesho' ? 'meesho' : 'flipkart'}|${e.ref || ''}`;
-  const bank = [...moneyBy(events, bankKey)]
-    .map(([k, m]) => {
-      const cut = k.indexOf('|');
-      return { platform: k.slice(0, cut), ref: k.slice(cut + 1) || null, shopsy: events.some((e) => e.platform === 'shopsy' && bankKey(e) === k), ...m };
-    })
-    .sort((a, b) => b.net - a.net);
+  // A Meesho ads or referral line carries its campaign or reward number, not the bank's:
+  // it was taken from (or added to) that day's Meesho payment.
+  const orderRefs = new Set(events.filter((e) => e.platform === 'meesho' && e.ref && isOrderLine(e)).map((e) => e.ref));
+  const dayRef = orderRefs.size === 1 ? [...orderRefs][0] : !orderRefs.size && lists.length === 1 ? lists[0].ref : null;
+  const bankKey = (e) => (e.platform === 'meesho' ? `meesho|${(isOrderLine(e) ? e.ref : dayRef) || ''}` : `flipkart|${e.ref || ''}`);
+  const groups = [...moneyBy(events, bankKey)];
+  const meeshoGroups = groups.filter(([k]) => k.startsWith('meesho|')).length;
+  const used = new Set();
+  const withList = (b, listed) => ({
+    ...b,
+    listed,
+    loan: listed ? -listed.loan : 0,
+    toBank: listed ? listed.net : b.net,
+    gap: listed && b.payments ? b.net - listed.beforeLoan : 0,
+  });
+  const bank = groups.map(([k, m]) => {
+    const cut = k.indexOf('|');
+    const b = { platform: k.slice(0, cut), ref: k.slice(cut + 1) || null, shopsy: events.some((e) => e.platform === 'shopsy' && bankKey(e) === k), ...m };
+    let listed = null;
+    if (b.platform === 'meesho') {
+      listed = lists.find((p) => p.ref && p.ref === b.ref) || (lists.length === 1 && meeshoGroups === 1 ? lists[0] : null);
+      if (listed) used.add(listed.id);
+    }
+    return withList(b, listed);
+  });
+  // A payment on the list whose file is not imported yet.
+  for (const p of lists) {
+    if (!used.has(p.id)) bank.push({ ...withList({ platform: 'meesho', ref: p.ref, shopsy: false, ...finishMoney(emptyMoney()) }, p), noFile: true });
+  }
+  bank.sort((a, b) => b.toBank - a.toBank);
   return {
     date,
     prev: days.filter((d) => d < date).at(-1) || null,
     next: days.find((d) => d > date) || null,
     total,
-    breakdown: breakdown(total),
+    toBank: bank.reduce((a, b) => a + b.toBank, 0),
+    loanKept: bank.reduce((a, b) => a + b.loan, 0),
+    bankLeftOut: side.leftOut,
+    breakdown: breakdown(total, packetsLabel(events, packagingRates(db))),
     bank,
     skus: skuRows(events, payouts),
     rows: [...events].reverse().map((e) => detailed(e, payouts, byOrder)),
@@ -434,9 +477,16 @@ export function paymentDay(db, date, f = {}) {
 /**
  * The Payments page and the money on Home: totals, by day, by platform, by SKU, and
  * month by month, all by payment date.
+ *
+ * bank is what reached the bank: the payment files' money, less the loan settlements
+ * Meesho took out of its payouts (payouts.js). emi is what the EMIs leave of the profit:
+ * the profit from payments less every EMI paid in the range in full — Meesho's loan
+ * settlements and the loans entered on the Other costs page — and less the other costs
+ * paid, so it is what is left to keep. next is the next EMI to expect.
  */
 export function paymentReport(db, f = {}, today = localToday()) {
   const events = filterPayments(loadPayments(db), f);
+  const packets = packetsLabel(events, packagingRates(db));
   const total = finishMoney(events.reduce(addPayment, emptyMoney()));
   const byDay = moneyBy(events, (e) => [e.date, `${e.date}|${e.platform}`]);
   const days = [...new Set(events.map((e) => e.date).filter(Boolean))].sort().map((day) => {
@@ -452,6 +502,11 @@ export function paymentReport(db, f = {}, today = localToday()) {
   });
   const byPlatform = moneyBy(events, (e) => e.platform);
   const skus = skuRows(events, skuPayouts(events));
+  // The costs no payment file shows, paid in the same range (otherCosts.js).
+  const { rows: _rows, ...otherCosts } = otherCostsIn(db, f, today);
+  // What reached the bank, and the loan settlements taken on the way (payouts.js).
+  const side = bankSide(db, events, f);
+  const loansPaid = otherCosts.byKind.loan?.paid || 0;
 
   const products = [...moneyBy(events, (e) => e.productId ?? (e.rawCode ? `code:${e.rawCode}` : null))]
     .map(([key, m]) => {
@@ -466,13 +521,29 @@ export function paymentReport(db, f = {}, today = localToday()) {
   return {
     today,
     total,
+    otherCosts: { ...otherCosts, profitAfter: total.profit - otherCosts.cost },
+    bank: {
+      reached: side.reachedBank, meeshoLoan: side.loan, listed: side.listed, gap: side.gap, gapDays: side.gapDays,
+      withoutFile: side.withoutFile, withoutFileNet: side.withoutFileNet, leftOut: side.leftOut,
+    },
+    emi: {
+      meeshoLoan: side.loan,
+      loans: loansPaid,
+      total: side.loan + loansPaid,
+      otherCosts: otherCosts.paid - loansPaid,
+      profitAfter: total.profit - side.loan - otherCosts.paid,
+      next: nextEmi(db, f, today),
+      leftOut: side.leftOut || otherCosts.leftOut.payments
+        ? { paid: (side.leftOut?.loan || 0) + otherCosts.leftOut.paid, why: side.leftOut?.why || otherCosts.leftOut.why }
+        : null,
+    },
     days,
     platforms: [...byPlatform].map(([platform, m]) => ({ platform, ...m })),
     products,
     skus,
-    breakdown: breakdown(total),
+    breakdown: breakdown(total, packets),
     months: [...moneyBy(events, (e) => [(e.date || '').slice(0, 7)])]
-      .map(([month, m]) => ({ month, ...breakdown(m) }))
+      .map(([month, m]) => ({ month, ...breakdown(m, packets) }))
       .sort((a, b) => a.month.localeCompare(b.month)),
   };
 }
@@ -481,8 +552,12 @@ export function paymentReport(db, f = {}, today = localToday()) {
  * From what buyers paid down to profit, for a set of payments. Every step is a real
  * sum of payment parts, so the bars always add up to the profit. TCS and TDS are held
  * back from the bank amount but claimed back, so the steps run before them.
+ * packets names the packets step with what each packet paid (packaging.js packetsLabel).
+ * other, when given, is the other costs paid in the same period (otherCosts.js): the
+ * steps then run on from the profit from payments to the profit after other costs, and
+ * profit is that.
  */
-export function breakdown(t) {
+export function breakdown(t, packets = 'Packets', other = null) {
   const steps = [
     { label: 'Price buyers paid', value: t.parts.price },
     { label: 'Refunds on returns and RTO', value: t.parts.refund },
@@ -495,21 +570,26 @@ export function breakdown(t) {
   steps.push({ label: '= Received (before TCS/TDS)', value: t.received, subtotal: true });
   if (t.gst) steps.push({ label: 'GST on kept sales', value: -t.gst });
   steps.push({ label: 'Cost of goods', value: -t.cost });
-  steps.push({ label: 'Packets (₹7 each)', value: -t.packets });
+  steps.push({ label: packets, value: -t.packets });
   const before = steps.filter((s) => !s.subtotal).reduce((a, s) => a + s.value, 0);
   // Payments whose cost of goods is unknown are left out of profit, not counted at
   // zero cost; their own bar keeps the steps adding up and shows the gap.
   if (before !== t.profit) steps.push({ label: 'Left out: payments without a cost price', value: t.profit - before, payments: t.costMissing });
-  steps.push({ label: '= Profit', value: t.profit, subtotal: true });
+  if (other) steps.push(...otherCostSteps(t.profit, other));
+  else steps.push({ label: '= Profit', value: t.profit, subtotal: true });
+  const profit = other ? t.profit - other.cost : t.profit;
   return {
     steps,
-    profit: t.profit,
+    profit,
+    profitFromPayments: t.profit,
+    otherCosts: other ? other.cost : 0,
+    loanRepaid: other ? other.repaid : 0,
     received: t.received,
     bankPaise: t.net,
     taxHeldPaise: t.taxBack,
     payments: t.payments,
     costMissing: t.costMissing,
-    margin: t.received > 0 ? t.profit / t.received : null,
+    margin: t.received > 0 ? profit / t.received : null,
   };
 }
 

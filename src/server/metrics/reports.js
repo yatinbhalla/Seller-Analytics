@@ -4,6 +4,9 @@ import { economicsContext, filterLines, loadLines } from './lines.js';
 import { getSetting } from '../db/db.js';
 import { buyerSummaries, paidMoney } from './customers.js';
 import { addPayment, breakdown, emptyMoney, filterPayments, finishMoney, loadPayments, moneyBy, moneyByOrder, paymentReport } from './payments.js';
+import { packagingRates, packetsLabel } from './packaging.js';
+import { NO_COSTS, costsBy, listOtherCosts, otherCostsIn } from './otherCosts.js';
+import { bankSide } from './payouts.js';
 
 export const PLATFORMS = ['flipkart', 'shopsy', 'meesho'];
 
@@ -26,6 +29,8 @@ const strip = ({ reasons, ...rest }) => rest;
  *            what it left as profit (metrics/payments.js);
  *   total  — the orders sent in the range (order date): how many, sales, returns.
  * Order lines carry no profit here; an order earns its profit when it is paid.
+ * otherCosts is what the seller entered as paid in the range outside the payment
+ * files (otherCosts.js), with the profit after them.
  */
 export function overview(db, f) {
   const { all, lines, ctx } = base(db, f);
@@ -36,6 +41,9 @@ export function overview(db, f) {
   return {
     total: strip(byPlatform.total),
     money: pay.total,
+    otherCosts: pay.otherCosts,
+    bank: pay.bank,
+    emi: pay.emi,
     platforms: PLATFORMS.filter((p) => byPlatform.groups.some((g) => g.key === p) || money.has(p)).map((p) => {
       const g = byPlatform.groups.find((x) => x.key === p);
       const m = money.get(p);
@@ -297,19 +305,62 @@ export function returnsReport(db, f) {
 
 /**
  * Monthly P&L per platform from the payments received (by payment date), as steps
- * that always add up to the profit (payments.js breakdown).
+ * that always add up to the profit (payments.js breakdown). When the seller paid other
+ * costs in the range (otherCosts.js), every month runs on to the profit after them, so
+ * the month-by-month rows line up; a cost tied to a platform also shows in that
+ * platform's months.
  */
-export function pnl(db, f) {
+export function pnl(db, f, today = localToday()) {
   const events = filterPayments(loadPayments(db), f);
+  // One name for the packets step in every month, so the month-by-month rows line up.
+  const packets = packetsLabel(events, packagingRates(db));
   const months = moneyBy(events, (e) => (e.date ? [`${e.date.slice(0, 7)}|all`, `${e.date.slice(0, 7)}|${e.platform}`] : null));
+  const oc = otherCostsIn(db, f, today);
+  // Loans whose interest isn't known yet have no cost to show; they are in the profit after EMI.
+  const withCosts = oc.counted > 0;
+  const costMonths = costsBy(oc.rows, (r) => [`${r.date.slice(0, 7)}|all`, r.platform ? `${r.date.slice(0, 7)}|${r.platform}` : null]);
+  const keys = new Set([...months.keys(), ...(withCosts ? costMonths.keys() : [])]);
   return {
-    total: breakdown(events.reduce(addPayment, emptyMoney())),
-    months: [...months]
-      .map(([k, m]) => {
+    total: breakdown(events.reduce(addPayment, emptyMoney()), packets, withCosts ? oc : null),
+    months: [...keys]
+      .map((k) => {
         const [month, platform] = k.split('|');
-        return { month, platform, ...breakdown(m) };
+        return { month, platform, ...breakdown(months.get(k) || emptyMoney(), packets, withCosts ? costMonths.get(k) || NO_COSTS : null) };
       })
       .sort((a, b) => a.month.localeCompare(b.month) || a.platform.localeCompare(b.platform)),
+    otherCostsLeftOut: oc.leftOut,
+  };
+}
+
+/**
+ * The Other costs page: every cost entered, and for the range the payments they made,
+ * month by month, with the profit from payments before and after them. The filters
+ * apply as on every report (otherCostsIn).
+ */
+export function otherCostsReport(db, f, today = localToday()) {
+  const oc = otherCostsIn(db, f, today);
+  const events = filterPayments(loadPayments(db), f);
+  const pay = events.reduce(addPayment, emptyMoney());
+  // Meesho's Instant Cash EMIs, taken out of its payouts: read every night, not entered.
+  const side = bankSide(db, events, f);
+  return {
+    today,
+    costs: listOtherCosts(db, today),
+    total: { payments: oc.payments, counted: oc.counted, paid: oc.paid, cost: oc.cost, repaid: oc.repaid, unsplit: oc.unsplit, byKind: oc.byKind },
+    leftOut: oc.leftOut,
+    profitFromPayments: pay.profit,
+    profitAfter: pay.profit - oc.cost,
+    profitAfterEmi: pay.profit - oc.paid - side.loan,
+    meeshoLoan: {
+      total: side.loan,
+      days: [...side.days.values()].filter((d) => d.loan).map((d) => ({ date: d.date, loan: d.loan, net: d.net })).reverse(),
+      leftOut: side.leftOut,
+    },
+    months: [...costsBy(oc.rows, (r) => r.date.slice(0, 7))]
+      .map(([month, g]) => ({ month, ...g }))
+      .sort((a, b) => b.month.localeCompare(a.month)),
+    rowCount: oc.rows.length,
+    rows: oc.rows.slice(-300).reverse(),
   };
 }
 

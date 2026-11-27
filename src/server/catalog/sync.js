@@ -31,9 +31,12 @@ export function syncCatalog(db, opts = {}) {
   const report = { products: 0, variants: 0, codes: 0, stockItems: 0, recipes: 0, costs: 0, listings: 0, todo: 0 };
   db.transaction(() => {
     const model = buildModel(paths);
-    applyModel(db, model, report);
+    const combos = comboPacks(paths);
+    applyModel(db, model, combos, report);
     applyExtras(db, report);
+    applyComboRecipes(db, combos, report);
     applyAliases(db);
+    applySetCodes(db, ledgers, report);
     applyCosts(db, report, opts.costs ?? SEED_COSTS);
     applyListings(db, ledgers, report);
   })();
@@ -74,6 +77,8 @@ function readLedger(dir) {
 /** Variant axes that change the design, not the pack: such a path lists several products. */
 const DESIGN_AXES = /^(brand )?colou?r$/i;
 const MIXED = /\b(mix|mixed|assorted|random)\b/i;
+/** A variation-group listing of an item that has a code of its own: WH_MFO_SET, WH_MFO_SET_4. */
+const SET_CODE = /_SET(?:_(\d+))?$/;
 
 export function buildModel(paths) {
   const products = new Map(); // slug → { slug, name, category, variants: Map(label → variant) }
@@ -138,7 +143,7 @@ function addVariant(product, p, v, codeOwner) {
     variant = { label, packOf: packOf(p, v), stockKey: `${product.slug}|${sizeKey(label)}`, mixed: isMixed(p, v), codes: [] };
     product.variants.set(label, variant);
   }
-  if (!variant.codes.some((c) => c.code === code)) variant.codes.push(codeEntry(code, p, v, /_SET(_\d+)?$/.test(code)));
+  if (!variant.codes.some((c) => c.code === code)) variant.codes.push(codeEntry(code, p, v, SET_CODE.test(code)));
   if (!codeOwner.has(code)) codeOwner.set(code, { slug: product.slug, label, code });
 }
 
@@ -159,7 +164,7 @@ export function familySlug(id) {
 }
 
 function baseOfSet(code) {
-  return code.replace(/_SET(_\d+)?$/, '');
+  return code.replace(SET_CODE, '');
 }
 
 function productName(p) {
@@ -211,6 +216,41 @@ function isMixed(p, v) {
   return MIXED.test(`${v.label || ''} ${v.key || ''}`) || (MIXED.test(p.name || '') && packOf(p, v) > 1);
 }
 
+/**
+ * Packs of different designs, which the listers label "Pack of 2 — Pink + Sky Blue"
+ * with one brand colour per piece. Each piece comes off its own design's shelf, so such
+ * a pack needs no shelf of its own. The variation path that lists the single pieces
+ * beside the packs says which single each colour is: the one-piece variant whose only
+ * brand colour it is.
+ *
+ * Returns code → the single-piece codes in the pack, one per piece. A pack whose
+ * colours do not each name exactly one single, or that two paths make up differently,
+ * maps to null: it keeps a shelf of its own and goes on the to-do list.
+ */
+function comboPacks(paths) {
+  const colour = (c) => String(c).trim().toLowerCase().replace(/\s+/g, ' ');
+  const found = new Map(); // code → the piece lists of the paths that name its pieces
+  for (const p of paths) {
+    const singles = new Map(); // colour → code, or null where two singles share it
+    for (const v of p.variants || []) {
+      if (packOf(p, v) !== 1 || !Array.isArray(v.brandColor) || v.brandColor.length !== 1) continue;
+      const code = codeFromPattern(v.skuPattern || p.skuPattern);
+      const key = colour(v.brandColor[0]);
+      singles.set(key, singles.has(key) && singles.get(key) !== code ? null : code);
+    }
+    for (const v of p.variants || []) {
+      const n = packOf(p, v);
+      const code = codeFromPattern(v.skuPattern || p.skuPattern);
+      if (!code || n < 2 || !String(v.label || '').includes('+') || isMixed(p, v)) continue;
+      if (!found.has(code)) found.set(code, []);
+      const pieces = Array.isArray(v.brandColor) && v.brandColor.length === n ? v.brandColor.map((c) => singles.get(colour(c))) : [];
+      if (pieces.length && pieces.every(Boolean)) found.get(code).push(pieces);
+    }
+  }
+  const same = (a, b) => [...a].sort().join('|') === [...b].sort().join('|');
+  return new Map([...found].map(([code, lists]) => [code, lists.length && lists.every((l) => same(l, lists[0])) ? lists[0] : null]));
+}
+
 function slugify(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
@@ -222,7 +262,7 @@ function rupeesToPaise(v) {
 
 // ─── Writing the model ────────────────────────────────────────────────────────
 
-function applyModel(db, model, report) {
+function applyModel(db, model, combos, report) {
   const getCategory = db.prepare('SELECT id FROM categories WHERE name = ?');
   const addCategory = db.prepare('INSERT INTO categories (name) VALUES (?)');
   const getProduct = db.prepare('SELECT id FROM products WHERE slug = ?');
@@ -263,10 +303,13 @@ function applyModel(db, model, report) {
       }
 
       // A mixed pack draws on pieces the catalog cannot know (which two colours went
-      // in?), so it gets a stock item of its own, counted in packs, and a to-do.
+      // in?), so it gets a stock item of its own, counted in packs, and a to-do. A pack
+      // of different designs whose pieces are known takes them off their own shelves
+      // (applyComboRecipes) and needs none.
       const stockKey = variant.mixed ? `${variant.stockKey}|mixed` : variant.stockKey;
+      const ownShelf = variant.codes.some((c) => !combos.get(c.code));
       let stockId = getStock.get(stockKey)?.id;
-      if (!stockId) {
+      if (!stockId && ownShelf) {
         // A product with one physical piece needs no size in its shelf name — the
         // variant label of a single-variant path is usually the whole description again.
         const pieces = new Set([...product.variants.values()].map((v) => v.stockKey));
@@ -284,16 +327,65 @@ function applyModel(db, model, report) {
         } else {
           refreshPrices.run(c.mrp, c.flipkart, c.meesho, c.code);
         }
-        if (!hasRecipe.get(c.code)) {
-          addRecipe.run(c.code, stockId, variant.mixed ? 1 : variant.packOf);
-          report.recipes++;
-          if (variant.mixed) {
-            addTodo.run(c.code, 'Mixed pack — choose which pieces it uses, or keep counting it as its own pack');
-            report.todo++;
-          }
+        if (combos.get(c.code) || hasRecipe.get(c.code)) continue;
+        addRecipe.run(c.code, stockId, variant.mixed ? 1 : variant.packOf);
+        report.recipes++;
+        if (variant.mixed) {
+          addTodo.run(c.code, 'Mixed pack — choose which pieces it uses, or keep counting it as its own pack');
+          report.todo++;
+        } else if (combos.has(c.code)) {
+          addTodo.run(c.code, 'Pack of different designs — choose which pieces it uses, or keep counting it as its own pack');
+          report.todo++;
         }
       }
     }
+  }
+}
+
+/**
+ * Recipes for packs of different designs: whatever each piece draws, from its shelf
+ * (see comboPacks). BBC_P+SK takes one BBC_P and one BBC_SK.
+ *
+ * A pack that already has a recipe keeps it, unless it is the shelf of its own that an
+ * older sync gave it: one row, as many pieces as the pack holds, on a shelf of the
+ * pack's own product that no other code uses, with no reorder level and nothing ever
+ * counted, bought or written off on it. That recipe moves onto the pieces' shelves and
+ * the unused shelf is removed. A recipe the seller set, or a shelf in use, is left alone.
+ */
+function applyComboRecipes(db, combos, report) {
+  const recipeOf = db.prepare('SELECT stock_item_id, qty FROM pack_recipes WHERE code = ?');
+  const unusedOwnShelf = db.prepare(`
+    SELECT si.id FROM stock_items si
+     WHERE si.id = ? AND si.reorder_level IS NULL
+       AND si.product_id = (SELECT v.product_id FROM sku_codes s JOIN variants v ON v.id = s.variant_id WHERE s.code = ?)
+       AND NOT EXISTS (SELECT 1 FROM pack_recipes r WHERE r.stock_item_id = si.id AND r.code <> ?)
+       AND NOT EXISTS (SELECT 1 FROM stock_moves m WHERE m.stock_item_id = si.id)`);
+  const clearRecipe = db.prepare('DELETE FROM pack_recipes WHERE code = ?');
+  const addRecipe = db.prepare('INSERT INTO pack_recipes (code, stock_item_id, qty) VALUES (?, ?, ?)');
+  const dropShelf = db.prepare('DELETE FROM stock_items WHERE id = ?');
+  const addTodo = db.prepare('INSERT OR IGNORE INTO recipe_todo (code, reason) VALUES (?, ?)');
+  const clearTodo = db.prepare('DELETE FROM recipe_todo WHERE code = ?');
+
+  for (const [code, pieces] of combos) {
+    if (!pieces) continue;
+    const have = recipeOf.all(code);
+    const drawn = pieces.map((piece) => recipeOf.all(piece));
+    if (drawn.some((rows) => !rows.length)) {
+      // Cannot happen from lister data, where every single gets a shelf; never leave
+      // the pack with no recipe and no word about it.
+      if (!have.length) report.todo += addTodo.run(code, 'Pack of different designs — choose which pieces it uses').changes;
+      continue;
+    }
+    const old = have.length === 1 && have[0].qty === pieces.length ? unusedOwnShelf.get(have[0].stock_item_id, code, code) : null;
+    if (have.length && !old) continue;
+
+    const want = new Map(); // stock item → pieces
+    for (const r of drawn.flat()) want.set(r.stock_item_id, (want.get(r.stock_item_id) ?? 0) + r.qty);
+    clearRecipe.run(code);
+    for (const [stockItemId, qty] of want) addRecipe.run(code, stockItemId, qty);
+    if (old) dropShelf.run(old.id);
+    clearTodo.run(code);
+    report.recipes++;
   }
 }
 
@@ -358,6 +450,76 @@ function applyAliases(db) {
     if (known.get(alias) || !known.get(code)) continue;
     add.run(alias, code, a.confirmed ? 1 : 0, a.note);
   }
+}
+
+/**
+ * _SET codes that only the SKU ledgers still know.
+ *
+ * WH_MFO_SET is the WH_MFO 2-pack listed again inside a variation group; WH_MFO_SET_1
+ * and WH_MFO_SET_4 are its 1- and 4-pack (WH_1MFO, WH_4MFO); BM_W_BL_TD_SET is the
+ * BM_W_BL_TD dohar. The listers' variation paths used to carry these codes. Since
+ * 31 October 2026 they reuse the plain codes, so no path describes the _SET listings
+ * any more, yet they are in used_skus.json and still take orders.
+ *
+ * Each such code joins its twin's variant, with the twin's shelf, pack size, MRP and
+ * Flipkart price. Set listings are Flipkart variation listings, so like the ones the
+ * old paths made they get no Meesho price. The twin is the plain code or, for _SET_n,
+ * the n-pack of the same piece: the variant of the plain code's product with n pieces
+ * that draws on the same shelf. A code with no twin, or with two, is left unknown
+ * rather than guessed. One that already resolves, as a code or as an alias the seller
+ * mapped, is left alone: adding it again would make it resolve two ways. Its cost comes
+ * from the cost sheet like any other code's; it is never copied from the twin.
+ */
+function applySetCodes(db, ledgers, report) {
+  const resolve = db.prepare('SELECT code FROM v_code_resolved WHERE raw = ?');
+  const productOf = db.prepare('SELECT v.product_id FROM sku_codes s JOIN variants v ON v.id = s.variant_id WHERE s.code = ?');
+  const samePiece = db.prepare(`
+    SELECT s.code, s.variant_id FROM sku_codes s JOIN variants v ON v.id = s.variant_id
+     WHERE v.product_id = ? AND v.pack_of = ? AND s.is_set_listing = 0
+       AND EXISTS (SELECT 1 FROM pack_recipes r JOIN pack_recipes b ON b.stock_item_id = r.stock_item_id
+                    WHERE r.code = s.code AND b.code = ?)
+     ORDER BY s.source = 'lister' DESC, s.code`);
+  const twinRow = db.prepare('SELECT variant_id, mrp_paise, flipkart_price_paise FROM sku_codes WHERE code = ?');
+  const addCode = db.prepare(`
+    INSERT INTO sku_codes (code, display_code, variant_id, is_set_listing, mrp_paise, flipkart_price_paise, source, note)
+    VALUES (?, ?, ?, 1, ?, ?, 'lister', ?)`);
+  const copyRecipe = db.prepare('INSERT OR IGNORE INTO pack_recipes (code, stock_item_id, qty) SELECT ?, stock_item_id, qty FROM pack_recipes WHERE code = ?');
+  const copyTodo = db.prepare('INSERT OR IGNORE INTO recipe_todo (code, reason) SELECT ?, reason FROM recipe_todo WHERE code = ?');
+
+  const twinOf = (code) => {
+    const plain = resolve.get(baseOfSet(code))?.code;
+    if (!plain) return null;
+    const n = code.match(SET_CODE)[1];
+    if (n === undefined) return plain;
+    const product = productOf.get(plain);
+    if (!product) return null;
+    const hits = samePiece.all(product.product_id, Number(n), plain);
+    return new Set(hits.map((h) => h.variant_id)).size === 1 ? hits[0].code : null;
+  };
+
+  const seen = new Set();
+  for (const { skus } of ledgers) {
+    for (const raw of skus) {
+      const parsed = parseSku(raw);
+      if (!parsed || !SET_CODE.test(parsed.code) || seen.has(parsed.code)) continue;
+      seen.add(parsed.code);
+      if (resolve.get(parsed.code)) continue;
+      const twin = twinOf(parsed.code);
+      if (!twin) continue;
+      const t = twinRow.get(twin);
+      addCode.run(parsed.code, writtenCode(parsed.sku), t.variant_id, t.mrp_paise, t.flipkart_price_paise,
+        `Set listing of ${twin}, from the SKU ledger`);
+      report.codes++;
+      if (copyRecipe.run(parsed.code, twin).changes) report.recipes++;
+      report.todo += copyTodo.run(parsed.code, twin).changes;
+    }
+  }
+}
+
+/** The code part of a listing SKU as written: "WH_MFO_SET/40365" → "WH_MFO_SET". */
+function writtenCode(sku) {
+  const slash = sku.lastIndexOf('/');
+  return (slash > 0 ? sku.slice(0, slash) : sku).trim();
 }
 
 function applyCosts(db, report, costs) {

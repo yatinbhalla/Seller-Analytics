@@ -17,8 +17,10 @@ export default function PnL() {
 
   const selected = view === 'total' ? data.total : data.months.find((m) => `${m.month}|${m.platform}` === view);
   // Every step label that appears in any month, in waterfall order, profit last.
+  const last = (l) => (l === '= Profit after other costs' ? 2 : l === '= Profit' ? 1 : 0);
   const labels = [...new Set([...data.total.steps, ...data.months.flatMap((m) => m.steps)].map((s) => s.label))]
-    .sort((a, b) => (a === '= Profit') - (b === '= Profit'));
+    .sort((a, b) => last(a) - last(b));
+  const leftOut = data.otherCostsLeftOut;
 
   return (
     <Loading loading={loading}>
@@ -36,12 +38,26 @@ export default function PnL() {
       {selected.costMissing > 0 && (
         <Notice>{n(selected.costMissing)} payments are for products with no cost price and are left out of profit.</Notice>
       )}
+      {leftOut?.payments > 0 && (
+        <Notice tone="blue">
+          {leftOut.why === 'category'
+            ? `Other costs aren't tied to a category, so they are left out while one is picked (${rs(leftOut.cost)}).`
+            : `Other costs for the whole business or another platform are left out while a platform is picked (${rs(leftOut.cost)}).`}{' '}
+          <Link to="/payments/costs" className="underline">Other costs</Link>
+        </Notice>
+      )}
       <Card tone="green" title={view === 'total' ? `Whole range · ${n(selected.payments)} payments` : `${view.replace('|', ' · ')} · ${n(selected.payments)} payments`}>
         <Waterfall steps={selected.steps} />
         {selected.taxHeldPaise !== 0 && (
           <p className="mt-3 text-xs text-ink-2">
             The steps run before TCS/TDS. {rs(selected.taxHeldPaise)} was held back as TCS/TDS, so the bank received {rs(selected.bankPaise)}.
             You claim it back, so it is not a cost — see <Link to="/tax" className="text-series underline">TCS &amp; TDS</Link>.
+          </p>
+        )}
+        {selected.loanRepaid > 0 && (
+          <p className="mt-2 text-xs text-ink-2">
+            Of the loan EMIs paid, only the interest and fees are a step here. The other {rs(selected.loanRepaid)} paid the loans back: money out, but
+            not a cost — see <Link to="/payments/costs" className="text-series underline">Other costs</Link>.
           </p>
         )}
       </Card>

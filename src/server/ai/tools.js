@@ -6,6 +6,7 @@ import { dataHealth } from '../metrics/health.js';
 import { findAnomalies } from '../metrics/anomalies.js';
 import { areaReport } from '../metrics/customers.js';
 import { paymentReport } from '../metrics/payments.js';
+import { packagingPhrase, packagingRates } from '../metrics/packaging.js';
 
 /**
  * The functions Gemini may call to answer "Ask your data".
@@ -58,12 +59,26 @@ const f = (args) => ({ from: args.from || null, to: args.to || null, platforms: 
 export function buildTools(db) {
   return {
     get_overview: {
-      description: 'Business totals for a period: money received and profit from the payments paid in it (payment date), and the orders sent in it (order date: sales, return rates), per platform, plus best and worst products by profit from payments.',
+      description: 'Business totals for a period: money received and profit from the payments paid in it (payment date), what reached the bank after the Meesho loan settlements taken out of the payouts, the other costs the seller paid in it outside the payment files (loan EMIs, ads by wallet top-up, rent, staff, bills) and the profit after them, the profit after EMI (every EMI in full, what is left to keep) with the next EMI due, and the orders sent in it (order date: sales, return rates), per platform, plus best and worst products by profit from payments.',
       parameters: { type: 'object', properties: filterParams },
       run: (a) => {
         const o = overview(db, f(a));
+        const oc = o.otherCosts;
+        const emi = o.emi;
         return {
-          money: money(o.money), orders: summary(o.total),
+          money: money(o.money),
+          bank: { reachedBankRs: rupees(o.bank.reached), meeshoLoanSettlementsRs: rupees(o.bank.meeshoLoan), meeshoPaymentsListed: o.bank.listed },
+          otherCosts: oc.payments ? {
+            countedAgainstProfitRs: rupees(oc.cost), loanPaidBackRs: rupees(oc.repaid), allPaidOutRs: rupees(oc.paid),
+            ...(oc.unsplit ? { emisWithInterestNotKnownRs: rupees(oc.unsplit) } : {}),
+            byKind: Object.fromEntries(Object.entries(oc.byKind).map(([k, v]) => [k, { payments: v.payments, countedRs: rupees(v.cost), paidRs: rupees(v.paid) }])),
+            profitAfterOtherCostsRs: rupees(oc.profitAfter),
+          } : { none: oc.entered ? 'None paid in this period, or none that applies to these platforms.' : 'The seller has not entered any.' },
+          profitAfterEmi: {
+            rs: rupees(emi.profitAfter), meeshoLoanRs: rupees(emi.meeshoLoan), loanEmisRs: rupees(emi.loans), otherCostsRs: rupees(emi.otherCosts),
+            nextEmi: emi.next && { name: emi.next.label, date: emi.next.date, rs: rupees(emi.next.amount) },
+          },
+          orders: summary(o.total),
           platforms: o.platforms.map((p) => ({ platform: p.key, ...summary(p) })),
           bestProducts: o.best.map((p) => ({ name: p.name, profitRs: rupees(p.profit), marginPct: pct(p.margin) })),
           worstProducts: o.worst.map((p) => ({ name: p.name, profitRs: rupees(p.profit), marginPct: pct(p.margin) })),
@@ -114,7 +129,7 @@ export function buildTools(db) {
       },
     },
     get_pnl: {
-      description: 'Profit and loss from the payments received, by payment month and platform: what buyers paid, refunds, fees, shipping, deductions, cost of goods and packets down to profit.',
+      description: 'Profit and loss from the payments received, by payment month and platform: what buyers paid, refunds, fees, shipping, deductions, cost of goods and packets down to profit, then any other costs the seller paid outside the payment files down to the profit after other costs.',
       parameters: { type: 'object', properties: filterParams },
       run: (a) => {
         const p = pnl(db, f(a));
@@ -226,12 +241,19 @@ Rules:
 - Every number you state must come from a tool result in this conversation. Never estimate,
   extrapolate or invent figures. If the tools cannot answer, say what data is missing.
 - Money is in Indian rupees (₹). Profit comes from the payments actually received, on the day
-  each was paid: the money paid, less cost price and ₹7 packaging per packet (charged even on
+  each was paid: the money paid, less cost price and packaging per packet (${packagingPhrase(packagingRates(db))}; charged even on
   returns and RTO). An order not paid yet has no profit; it is money to come. ${
     getSetting(db, 'gst_mode') === 'deduct_output'
       ? 'The GST in each kept sale is taken off profit.'
       : 'Profit is before GST: the seller offsets GST on sales with input credit on purchases.'
   } TCS and TDS are claimed back, so they are not costs and are not in profit.
+- Other costs are what the seller enters for money no payment file shows: loan EMIs, ads paid by
+  wallet top-up, rent, staff, bills. Profit after other costs takes them off the profit from
+  payments, on the dates they were paid. Of a loan EMI only the interest and fees are a cost; the
+  rest pays the loan back, which is money out but not a cost.
+- Meesho takes its Instant Cash loan EMIs ("loan settlements") out of its payouts; the app reads
+  them from Meesho's payments list, so money received is more than what reached the bank. Profit
+  after EMI takes every EMI off in full, the loan paid back too: it is what is left to keep.
 - Order figures (orders, sales, return rates) use the order date; money and profit use the payment date.
 - Be concrete and brief: lead with the answer, then 2–4 bullet points of evidence, then a
   suggested action (scale / fix / stop / restock / reprice) where it fits.

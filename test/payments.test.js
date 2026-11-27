@@ -256,7 +256,8 @@ describe('why the same SKU is paid differently', () => {
 });
 
 describe('one payment day', () => {
-  // 12 Oct: two Meesho bank payments (a sale and a return; ads) and one from Flipkart.
+  // 12 Oct: one Meesho bank payment (a sale and a return, and the ads taken from it; the
+  // ads line carries its campaign number, not the bank's) and one from Flipkart.
   // b_1's sale was paid on 8 Oct, its return on the 12th; f_1 is paid on the 14th.
   const seedDays = (db) =>
     seed(db, {
@@ -286,9 +287,10 @@ describe('one payment day', () => {
     const chart = paymentReport(db, {}).days.find((d) => d.day === '2026-10-12');
     expect([day.total.net, day.total.profit]).toEqual([chart.received, chart.profit]);
     expect([day.total.payments, day.total.net, day.total.profit]).toEqual([4, 7400, 3300 - 12500 - 5000 + 5300]);
-    expect(day.bank.map((b) => [b.platform, b.ref, b.payments, b.net])).toEqual([
-      ['flipkart', 'F1', 1, 21000], ['meesho', 'M2', 1, -5000], ['meesho', 'M1', 2, 15900 - 24500],
+    expect(day.bank.map((b) => [b.platform, b.ref, b.payments, b.net, b.toBank])).toEqual([
+      ['flipkart', 'F1', 1, 21000, 21000], ['meesho', 'M1', 3, 15900 - 24500 - 5000, 15900 - 24500 - 5000],
     ]);
+    expect(day.toBank).toBe(day.total.net);
     expect(day.skus.map((s) => [s.code, s.received, s.profit])).toEqual([['TC_BT', 21000, 5300], ['WH_MFO', -8600, 3300 - 12500]]);
     expect([day.prev, day.next]).toEqual(['2026-10-08', '2026-10-14']);
   });

@@ -1,10 +1,15 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { makeDb } from './helpers.js';
 import { contentHash, naturalKey } from '../src/server/importers/keys.js';
 import { overview, paymentsDue, pnl, products } from '../src/server/metrics/reports.js';
 import { dataHealth } from '../src/server/metrics/health.js';
 import { stockReport, addMove } from '../src/server/inventory/ledger.js';
-import { setSetting } from '../src/server/db/db.js';
+import { openDb, setSetting } from '../src/server/db/db.js';
+import { paymentDay } from '../src/server/metrics/payments.js';
+import { packagingOn, packagingRates, removePackaging, setPackaging } from '../src/server/metrics/packaging.js';
 
 /** Insert rows straight into the tables, as a committed import would leave them. */
 function seed(db, { orders = [], returns = [], settlements = [] }) {
@@ -69,6 +74,67 @@ describe('profit and packaging', () => {
     // The P&L comes from the payments: both return payments carry their packet.
     const steps = pnl(db, {}).total.steps;
     expect(steps.find((s) => s.label === 'Packets (₹7 each)').value).toBe(-1400);
+  });
+
+  it('charges each packet the packaging in force on its sale date, so a change never re-prices earlier packets', () => {
+    const db = makeDb();
+    expect(packagingRates(db)).toEqual([{ from: '2000-01-01', paise: 700, note: null }]);
+    setPackaging(db, 9, '2026-10-06', 'Material went up');
+    seed(db, {
+      orders: [
+        { key: '9_1', sku: 'WH_MFO/1', total: 20000, date: '2026-10-05' },
+        { key: '9_2', sku: 'WH_MFO/1', total: 20000, date: '2026-10-06' },
+      ],
+      returns: [{ key: '9_2', sku: 'WH_MFO/1', type: 'rto', closed: '2026-10-12' }],
+      settlements: [{ key: '9_1', sale: 20000, net: 15000 }, { key: '9_2', type: 'return', net: 0 }],
+    });
+    const t = overview(db, {}).total;
+    expect(t.packaging).toBe(700 + 900);
+    expect(t.packagingOnReturns).toBe(900);
+    // Both are paid on 12 Oct, after the change: a packet pays what it cost when it was sent.
+    const packets = (steps) => steps.find((s) => s.label.startsWith('Packets'));
+    const label = 'Packets (₹7 each, ₹9 from 6 Oct 2026)';
+    expect(packets(pnl(db, {}).total.steps)).toEqual({ label, value: -1600 });
+    expect(packets(paymentDay(db, '2026-10-12').breakdown.steps)).toEqual({ label, value: -1600 });
+    // Every month of the report has the same name for the step, so its rows line up.
+    expect(new Set(pnl(db, {}).months.map((m) => packets(m.steps).label))).toEqual(new Set([label]));
+
+    // A change from a later date leaves both packets alone.
+    setPackaging(db, 10, '2026-10-20');
+    expect(overview(db, {}).total.packaging).toBe(700 + 900);
+    // Taking a change back prices its packets at the figure before it again.
+    removePackaging(db, '2026-10-06');
+    expect(overview(db, {}).total.packaging).toBe(1400);
+    expect(packets(pnl(db, {}).total.steps)).toEqual({ label: 'Packets (₹7 each)', value: -1400 });
+  });
+
+  it('reads packaging by date, refuses what it cannot read, and keeps the figure from the start', () => {
+    const db = makeDb();
+    expect(() => setPackaging(db, -1, '2026-11-27')).toThrow(/rupees/);
+    expect(() => setPackaging(db, '', '2026-11-27')).toThrow(/rupees/);
+    expect(() => setPackaging(db, 9, '27/11/2026')).toThrow(/YYYY-MM-DD/);
+    expect(() => removePackaging(db, '2000-01-01')).toThrow(/not removed/);
+    expect(() => removePackaging(db, '2026-11-27')).toThrow(/no packaging change/);
+    setPackaging(db, 9, '2026-11-27');
+    const rates = packagingRates(db);
+    expect(['2026-11-26', '2026-11-27', null].map((d) => packagingOn(rates, d).paise)).toEqual([700, 900, 900]);
+  });
+
+  it('moves the one packaging figure of an older database to a row from the start', () => {
+    const file = path.join(os.tmpdir(), `analytics-packaging-${process.pid}-${Date.now()}.db`);
+    try {
+      let db = openDb(file);
+      // As a database from before packaging was dated: one figure in settings.
+      db.prepare('DELETE FROM packaging_costs').run();
+      setSetting(db, 'packaging_paise', 900);
+      db.close();
+      db = openDb(file);
+      expect(packagingRates(db)).toEqual([{ from: '2000-01-01', paise: 900, note: 'Moved from Settings when packaging became dated' }]);
+      expect(db.prepare("SELECT 1 FROM settings WHERE key = 'packaging_paise'").get()).toBeUndefined();
+      db.close();
+    } finally {
+      for (const s of ['', '-wal', '-shm']) fs.rmSync(file + s, { force: true });
+    }
   });
 
   it('charges COGS for a return that came back damaged or was lost, not for a restocked one', () => {

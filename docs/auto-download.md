@@ -35,6 +35,9 @@ Every Supplier Panel address carries a short code for the account, written `<slu
 
    The Payments page itself only shows the last 3 dates under Completed Payments.
 2. **For each payment date not yet imported,** go to `https://supplier.meesho.com/panel/v3/new/payouts/<slug>/payments/payment-details/2/<YYYY-MM-DD>`. This is the same as clicking the date and then its "Sales and returns" amount. The page shows the NEFT/UTR, Net Order Amount, Platform Recovery, Compensation and Total, with tabs for Order Details, Platform Recovery and Platform Compensation.
+   - The page opens for dates older than the 30-day list too. With `?tab=platform-recovery`, the tab's headings carry the amounts: Ads Cost, Program Cost and Loan Settlements. The Loan Settlements part lists the loan program ("Meesho Instant Cash, Line of Credit"), the amount and a settlement transaction ID.
+   - The NEFT/UTR field shows the loan's settlement transaction ID first. The NEFT that paid the seller, the one the payment Excel's lines carry, sits under "+1 more".
+   - On 28 Nov 2026 the 12 payments older than the list were read this way, and their order and ads amounts matched the Excel to the paisa.
 3. Click **Payment Excel** at the top right. The button greys out while the file is prepared.
    - On 22 Oct the file arrived in about 15 seconds as `meesho_PREVIOUS_PAYMENT_2026-10-19.zip` (46 KB), containing `<supplier-id>_SP_ORDER_ADS_REFERRAL_PAYMENT_FILE_PREVIOUS_PAYMENT_2026-10-19.xlsx`.
    - It holds every order line and ads line of that payment.
@@ -46,7 +49,12 @@ Every Supplier Panel address carries a short code for the account, written `<slu
      - If the file has rows, they are imported like any payment file.
    - A date is marked checked only after its file has imported cleanly. A failure leaves it unchecked, so the next night tries it again and the job sends a WhatsApp alert.
    - On the first run, the job backfills the whole 30 days.
-6. **Loan settlements** are not in the Excel, but they are in the 30-day list, one per payment. The job can record them as their own lines so the app's payout matches the bank to the paisa.
+6. **Every amount on the list is read each night**, whether or not a payment is new: Order Amount, Ads Cost, Program Cost, Loan Settlements, Referral, Program Benefits, Net Amount and NEFT ID, plus any column Meesho adds later.
+   - The plan prints the reader as `plan.meesho.payoutsList.reader`. The job runs it with javascript_tool, from row 0 and then from each `NEXT` number until `END`. It returns 8 rows at a time, because the browser tool cuts a result at about 1,000 characters.
+   - The job pipes what it printed into `node src/fetch/nightly.js payouts -`. Each row must add up to its net amount to the paisa or it is refused, so a misread number never gets in.
+   - The rows land in the `payouts` table (`src/server/metrics/payouts.js`). A copy of the text is kept in `data/fetch/<date>/`.
+   - The table on the page is one `<table>`. Its header cells hold a group name over the columns' names (Platform Recovery: Ads Cost, Program Cost, Loan Settlements), and each body cell holds those values one per line.
+   - After the import, `meeshoPayouts.withoutFile` lists listed payments with no Excel in the app, and `meeshoPayouts.gaps` lists days where Meesho's Excel and its list disagree. On 27 Nov 2026 that was 3 of 30 days, each off by a few rupees.
 
 **The other route** is used for dates not on the list, and as a fallback if a payment-details page fails: Payments → **Download ▾** → **Payments to Date** → Custom Date Range.
 - The range runs From/To, at most 31 days, and filters by payment date.
@@ -77,7 +85,10 @@ Orders run two days behind the other downloads: the run on the 25th fetches retu
 
 ### Not in the files
 
-**Loan settlements** are not in the payment Excel. They are repayments of a Meesho loan, not costs of sales, so profit is right without them. To match bank receipts, the job reads them from the 30-day payments list (see payments, step 6).
+**Loan settlements** are not in the payment Excel. They are Meesho Instant Cash EMIs, taken out of each payout before it is sent, usually a fixed amount for each day since the last payment. The job reads them from the 30-day payments list every night (see payments, step 6).
+- They pay the loan back, so they are not a cost of sales and the profit from payments stays as it is.
+- The app shows what reached the bank after them, and **Profit after EMI** on the Payments page takes them off in full.
+- Their interest can count against profit only once the loan's amount is known. Meesho's Instant Cash dashboard has it; it was down on 27 Nov 2026.
 
 ## Flipkart (walked through in Chrome on 22 Oct 2026)
 

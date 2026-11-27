@@ -3,6 +3,8 @@
  * marketplace download" does the browsing in Chrome, per docs/auto-download.md).
  *
  *   node src/fetch/nightly.js plan            what to download tonight, as JSON
+ *   node src/fetch/nightly.js payouts <file|->  save Meesho's payments list as read by
+ *                                             plan.meesho.payoutsList.reader (stdin with -)
  *   node src/fetch/nightly.js import [files]  import tonight's downloads, as JSON
  *   node src/fetch/nightly.js mark <step> <date>   record a step as done up to <date>
  *   node src/fetch/nightly.js status          the saved state
@@ -25,6 +27,7 @@ const { stageFiles } = await import('../server/importers/stage.js');
 const { commitImports } = await import('../server/importers/commit.js');
 const { localToday } = await import('../server/lib/today.js');
 const { findAnomalies } = await import('../server/metrics/anomalies.js');
+const { READER_CHUNK, parsePayoutList, payoutCheck, payoutsReader, savePayouts } = await import('../server/metrics/payouts.js');
 
 const STATE_FILE = path.join(DATA_DIR, 'fetch-state.json');
 const RUN_FILE = path.join(DATA_DIR, 'fetch', 'run.json');
@@ -62,11 +65,12 @@ const out = (obj) => console.log(JSON.stringify(obj, null, 2));
 
 try {
   if (cmd === 'plan') out(plan());
+  else if (cmd === 'payouts') out(payouts(args[0]));
   else if (cmd === 'import') out(await importDownloads(args));
   else if (cmd === 'mark') out(mark(args[0], args[1]));
   else if (cmd === 'status') out(readJson(STATE_FILE, {}));
   else {
-    console.error('Usage: node src/fetch/nightly.js plan | import [files…] | mark <step> <YYYY-MM-DD> | status');
+    console.error('Usage: node src/fetch/nightly.js plan | payouts <file|-> | import [files…] | mark <step> <YYYY-MM-DD> | status');
     process.exit(64);
   }
 } catch (err) {
@@ -147,6 +151,14 @@ function plan() {
       },
       // Orders → Download Orders Data → Select Date Range, one export per range.
       orders: msOrders && { ...msOrders, url: `${panel}/fulfillment/${slug}/orders/pending` },
+      // Every amount of every payment on the "Last 30 days" list, read each night: the
+      // loan settlements and what reached the bank are on no file (metrics/payouts.js).
+      payoutsList: slug && {
+        url: `${panel}/payouts/${slug}/payments/previous-payments`,
+        reader: payoutsReader,
+        howTo: `Run reader with javascript_tool, __FROM__ set to 0, then to each NEXT number until a result ends in END (${READER_CHUNK} rows a time). `
+          + 'Pass every result, in order and as printed, to: node src/fetch/nightly.js payouts - (on stdin).',
+      },
     },
     flipkart: {
       returnsClosed: closed && { ...closed, dates: eachDay(closed.from, closed.to) },
@@ -240,6 +252,40 @@ async function importDownloads(paths) {
       byType: fresh.reduce((m, a) => ({ ...m, [a.label]: (m[a.label] || 0) + 1 }), {}),
       top: fresh.slice(0, 3).map((a) => `${a.label}: ${a.title}`),
     },
+    // Payments on Meesho's list whose file is still not in, and days the two disagree.
+    meeshoPayouts: payoutCheck(db, addDays(localToday(), -30)),
+  };
+}
+
+// ─── payouts ───────────────────────────────────────────────────────────────────
+
+/**
+ * Save Meesho's "Last 30 days payments" as plan.meesho.payoutsList.reader printed it
+ * (a file, or stdin with "-"). Every row must add up to its net amount or it is refused,
+ * so the run can say what went wrong; a copy of what was read is kept with the night's
+ * files.
+ */
+function payouts(source) {
+  if (!source) throw new Error('Give the file the payments list was saved in, or - to read it from stdin.');
+  const text = source === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(source), 'utf8');
+  const list = parsePayoutList(text);
+  const db = openChecked();
+  const saved = savePayouts(db, list);
+  const keepDir = path.join(DATA_DIR, 'fetch', localToday());
+  fs.mkdirSync(keepDir, { recursive: true });
+  fs.writeFileSync(path.join(keepDir, `meesho-payouts-list-${new Date().toTimeString().slice(0, 5).replace(':', '')}.txt`), text);
+  return {
+    ok: saved.ok,
+    rowsRead: saved.read,
+    rowsOnPage: saved.expected,
+    missingRows: saved.missing,
+    new: saved.new,
+    changed: saved.changed,
+    unchanged: saved.unchanged,
+    dates: saved.from && { from: saved.from, to: saved.to },
+    loanSettlementsRs: saved.loanPaise / 100,
+    rejected: saved.rejected.slice(0, 5).map((r) => r.error),
+    check: payoutCheck(db, addDays(localToday(), -30)),
   };
 }
 

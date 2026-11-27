@@ -90,7 +90,14 @@ export default function PaymentDay() {
       <ErrorBox error={error} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile tone="green" label="Paid into your bank" value={rs(t.net)} sub={`${count(t.payments, 'line', 'lines')} in ${count(data.bank.length, 'bank payment', 'bank payments')}`} />
+        <Tile
+          tone="green"
+          label="Reached your bank"
+          value={rs(data.toBank)}
+          sub={data.loanKept
+            ? `${rs(t.net)} in the payment ${data.bank.length === 1 ? 'file' : 'files'}; Meesho kept ${rs(data.loanKept)} for its loan`
+            : `${count(t.payments, 'line', 'lines')} in ${count(data.bank.length, 'bank payment', 'bank payments')}`}
+        />
         <Tile tone={t.profit < 0 ? 'red' : 'teal'} label="Profit" value={rs(t.profit)} sub={t.margin == null ? '—' : `${pct(t.margin)} of money received`} />
         <Tile tone="blue" label="Sales paid" value={n(k.sale.n)} sub={perSale == null ? '—' : `${rs(perSale)} profit per sale`} />
         <Tile
@@ -117,7 +124,9 @@ export default function PaymentDay() {
                   <th>Platform</th>
                   <th>Payment ref (NEFT / UTR)</th>
                   <th className="r">Lines</th>
-                  <th className="r">Amount</th>
+                  <th className="r">In the file</th>
+                  {data.loanKept > 0 && <th className="r">Loan</th>}
+                  <th className="r">Reached bank</th>
                   <th className="r">Profit</th>
                 </tr>
               </thead>
@@ -130,13 +139,35 @@ export default function PaymentDay() {
                     </td>
                     <td className="font-mono text-xs">{b.ref || '—'}</td>
                     <td className="r">{n(b.payments)}</td>
-                    <td className="r"><Money paise={b.net} /></td>
+                    <td className="r">
+                      {b.noFile ? <span className="text-xs text-muted">not imported yet</span> : <Money paise={b.net} />}
+                      {b.gap !== 0 && (
+                        <div className="text-[11px] text-muted" title="Meesho's payments list, before the loan, against the lines of its payment Excel">
+                          List: {rs(b.listed.beforeLoan)}, {rs(Math.abs(b.gap))} {b.gap > 0 ? 'less' : 'more'}
+                        </div>
+                      )}
+                    </td>
+                    {data.loanKept > 0 && <td className="r">{b.loan ? <Money paise={-b.loan} /> : '—'}</td>}
+                    <td className="r font-medium">{rs(b.toBank)}</td>
                     <td className="r"><Money paise={b.profit} /></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {data.loanKept > 0 && (
+            <p className="mt-2 text-xs text-ink-2">
+              Meesho takes the Instant Cash loan's EMIs out of the payment before sending it. They are on Meesho's payments list, which the nightly download
+              reads, not in the payment file. They pay the loan back, so the profit here stays as it is; <Link to="/payments" className="underline">Profit after
+              EMI</Link> takes them off.
+            </p>
+          )}
+          {data.bankLeftOut && (
+            <p className="mt-2 text-xs text-muted">
+              {data.bankLeftOut.why === 'category' ? 'With a category picked' : 'With another platform picked'}, the amounts are what the files hold for it; Meesho's loan
+              settlement for the day is left out.
+            </p>
+          )}
         </Card>
 
         <Card title="What the money was for">

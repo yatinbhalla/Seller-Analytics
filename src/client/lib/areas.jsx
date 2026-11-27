@@ -16,6 +16,7 @@ export const AREAS = [
     tabs: [
       { to: '/payments', label: 'Payments', end: true },
       { to: '/pnl', label: 'Profit breakdown' },
+      { to: '/payments/costs', label: 'Other costs' },
       { to: '/payments/due', label: 'Money to come' },
       { to: '/tax', label: 'TCS & TDS' },
     ],

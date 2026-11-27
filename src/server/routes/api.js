@@ -7,9 +7,11 @@ import {
 } from '../catalog/manage.js';
 import { stageFiles, discardImport, setAccepted } from '../importers/stage.js';
 import { commitImports, revertImport } from '../importers/commit.js';
-import { overview, products, productDetail, orderList, returnsReport, pnl, paymentsDue, taxCredits } from '../metrics/reports.js';
+import { overview, products, productDetail, orderList, returnsReport, pnl, paymentsDue, taxCredits, otherCostsReport } from '../metrics/reports.js';
+import { addOtherCost, listOtherCosts, removeOtherCost, updateOtherCost } from '../metrics/otherCosts.js';
 import { dataHealth } from '../metrics/health.js';
 import { paymentDay, paymentList, paymentReport } from '../metrics/payments.js';
+import { packagingRates, removePackaging, setPackaging } from '../metrics/packaging.js';
 import { findAnomalies, setAnomalyReview } from '../metrics/anomalies.js';
 import { areaReport, customerDetail, customerList } from '../metrics/customers.js';
 import { stockReport, addMove, stockHistory, deleteManualMove, setRecipe } from '../inventory/ledger.js';
@@ -128,6 +130,12 @@ router.get('/reports/payments/day/:date', wrap((req) => {
 }));
 router.get('/reports/payments-due', wrap((req) => paymentsDue(getDb(), filters(req.query))));
 router.get('/reports/tax-credits', wrap((req) => taxCredits(getDb(), filters(req.query))));
+// Costs no payment file shows (loan EMIs, ads by wallet, rent…), entered by the seller.
+router.get('/reports/other-costs', wrap((req) => otherCostsReport(getDb(), filters(req.query))));
+router.get('/other-costs', wrap(() => listOtherCosts(getDb())));
+router.post('/other-costs', wrap((req) => addOtherCost(getDb(), req.body || {})));
+router.put('/other-costs/:id', wrap((req) => updateOtherCost(getDb(), Number(req.params.id), req.body || {})));
+router.delete('/other-costs/:id', wrap((req) => removeOtherCost(getDb(), Number(req.params.id))));
 
 // Alerts, buyers and areas. Buyer names and addresses only ever go to this local client.
 router.get('/reports/alerts', wrap((req) => findAnomalies(getDb(), filters(req.query), { reviewed: req.query.reviewed === '1' })));
@@ -185,6 +193,10 @@ router.put('/settings', wrap((req) => {
     setSetting(db, k, v);
   }
 }));
+// Packaging is dated, so it has its own list rather than one figure in settings.
+router.get('/settings/packaging', wrap(() => packagingRates(getDb())));
+router.post('/settings/packaging', wrap((req) => setPackaging(getDb(), req.body.rupees, req.body.effectiveFrom, req.body.note)));
+router.delete('/settings/packaging/:from', wrap((req) => removePackaging(getDb(), req.params.from)));
 router.get('/backups', wrap(() => listBackups()));
 router.post('/backups', wrap(async () => ({ file: await backup(getDb(), 'manual') })));
 router.post('/backups/restore', wrap(async (req) => {

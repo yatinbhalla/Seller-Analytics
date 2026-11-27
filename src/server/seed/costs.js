@@ -5,8 +5,8 @@ import fs from 'fs';
  * path describes.
  *
  * Costs are rupees per unit as sold — a 4-pack organiser costs four pieces. Packaging
- * (₹7 per packet) is NOT in them; it is charged separately per shipment, see
- * settings.packaging_paise.
+ * (₹7 per packet in a new database) is NOT in them; it is charged separately per
+ * shipment, from the packaging_costs table (Settings → General).
  *
  * The real cost sheet is business data, so it lives in costs.local.js, which git
  * ignores. A fresh clone uses costs.example.js until you copy it to costs.local.js

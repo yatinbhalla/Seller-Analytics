@@ -5,6 +5,7 @@ import Overview from './pages/Overview.jsx';
 import Payments from './pages/Payments.jsx';
 import PaymentDay from './pages/PaymentDay.jsx';
 import MoneyToCome from './pages/MoneyToCome.jsx';
+import OtherCosts from './pages/OtherCosts.jsx';
 import Products from './pages/Products.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
 import Orders from './pages/Orders.jsx';
@@ -23,7 +24,7 @@ import { useApi } from './lib/api.js';
 import { AREAS, areaOf } from './lib/areas.jsx';
 
 // Pages whose content is scoped by the date/platform filters.
-const FILTERED = ['/', '/payments', '/payments/due', '/pnl', '/tax', '/alerts', '/products', '/orders', '/customers', '/returns'];
+const FILTERED = ['/', '/payments', '/payments/due', '/payments/costs', '/pnl', '/tax', '/alerts', '/products', '/orders', '/customers', '/returns'];
 
 export default function App() {
   const { pathname } = useLocation();
@@ -82,6 +83,7 @@ export default function App() {
           <Route path="/" element={<Overview />} />
           <Route path="/payments" element={<Payments />} />
           <Route path="/payments/due" element={<MoneyToCome />} />
+          <Route path="/payments/costs" element={<OtherCosts />} />
           <Route path="/payments/day/:date" element={<PaymentDay />} />
           <Route path="/pnl" element={<PnL />} />
           <Route path="/tax" element={<TaxCredits />} />

@@ -10,7 +10,8 @@ import { localToday } from '../lib/today.js';
  *   is ESTIMATED from what similar lines actually paid (same code and platform, then
  *   same platform) and flagged so. A returned line whose return has not been settled
  *   yet uses what settled returns of the same type cost on that platform.
- * - Packaging (₹7) is charged once per packet and never comes back, returned or not.
+ * - Packaging is charged once per packet, at the figure in force on its sale date
+ *   (Settings → General), and never comes back, returned or not.
  * - COGS is charged unless the item came back in good condition and went on the shelf.
  *   An open return (still in transit) is not on the shelf yet, so it is still charged.
  * - A line with no cost for its code gets profit = null, never a cost of zero.
@@ -48,7 +49,7 @@ export function lineEconomics(line, ctx, est) {
     line.return_outcome === 'received' &&
     (line.return_condition || ctx.defaultCondition) === 'good';
 
-  const packaging = line.first_in_shipment ? ctx.packagingPaise : 0;
+  const packaging = line.first_in_shipment ? ctx.packetOn(line.sale_date).paise : 0;
   const cogs = line.unit_cost_paise == null ? null : line.unit_cost_paise * line.qty;
   const cogsCharged = cogs == null ? null : closedGood ? 0 : cogs;
 

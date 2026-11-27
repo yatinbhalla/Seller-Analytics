@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { qs, useApi } from '../lib/api.js';
 import { useFilters } from '../lib/filters.jsx';
-import { n, pct, rs } from '../lib/format.js';
+import { n, niceDate, pct, rs } from '../lib/format.js';
 import { Button, Card, Chip, Empty, ErrorBox, Input, KIND_TONE, Loading, Money, Notice, PageHeader, PlatformTag, Select, Tile } from '../components/ui.jsx';
 import { KIND_LABEL, PaymentTable } from '../components/PaymentRows.jsx';
 
@@ -27,25 +27,56 @@ export default function Payments() {
     );
   }
   const kinds = Object.entries(t.byKind).filter(([, v]) => v.n);
+  const oc = data.otherCosts;
+  const bank = data.bank;
+  const emi = data.emi;
 
   return (
     <Loading loading={loading}>
       <PageHeader title="Payments" subtitle="Every payment received in this range and the profit it left, by the date it was paid" />
       <ErrorBox error={error} />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile tone="green" label="Money received (bank)" value={rs(t.net)} sub={`${n(t.payments)} payments`} />
-        <Tile tone={t.profit < 0 ? 'red' : 'teal'} label="Profit" value={rs(t.profit)} sub={t.margin == null ? '—' : `${pct(t.margin)} of money received`} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Tile
+          tone="green"
+          label="Money received"
+          value={rs(t.net)}
+          sub={bank.meeshoLoan ? `${rs(bank.reached)} reached your bank; Meesho kept ${rs(bank.meeshoLoan)} for its loan` : `${n(t.payments)} payments`}
+        />
+        <Tile
+          tone={t.profit < 0 ? 'red' : 'teal'}
+          label="Profit from payments"
+          value={rs(t.profit)}
+          sub={oc?.counted
+            ? <Link to="/payments/costs" className="underline">{rs(oc.profitAfter)} after {rs(oc.cost)} other costs</Link>
+            : t.margin == null ? '—' : `${pct(t.margin)} of money received`}
+        />
+        <Tile tone={emi.profitAfter < 0 ? 'red' : 'indigo'} label="Profit after EMI" value={rs(emi.profitAfter)} sub={<EmiSub emi={emi} />} />
         <Tile tone="violet" label="Cost of goods and packets" value={rs(t.cost + t.packets)} sub={`${rs(t.packets)} of it packets`} />
         <Tile tone="blue" label="TCS / TDS to claim back" value={rs(t.taxBack)} sub={<Link to="/tax" className="underline">Held back from payments</Link>} />
       </div>
 
-      {t.costMissing > 0 && (
-        <Notice tone="amber">
-          {n(t.costMissing)} payments ({rs(t.costMissingNet)}) are for products with no cost price, so they are left out of profit —{' '}
-          <Link to="/health" className="underline">add the cost in Data health</Link>.
-        </Notice>
-      )}
+      <div className="mt-4 space-y-3 empty:hidden [&>div]:mb-0">
+        {bank.withoutFile > 0 && (
+          <Notice tone="amber">
+            {n(bank.withoutFile)} Meesho payment{bank.withoutFile === 1 ? ' is' : 's are'} on Meesho's payments list but not in the app yet ({rs(bank.withoutFileNet)} before the
+            loan). The nightly download fetches {bank.withoutFile === 1 ? 'it' : 'them'}, or <Link to="/import" className="underline">import the payment file</Link>.
+          </Notice>
+        )}
+        {emi.leftOut && (
+          <Notice tone="blue">
+            {emi.leftOut.why === 'category'
+              ? `EMIs and other costs aren't tied to a category, so Profit after EMI leaves them out while one is picked: ${rs(emi.leftOut.paid)} in this range.`
+              : `Profit after EMI leaves out the EMIs and costs of the whole business or another platform while a platform is picked: ${rs(emi.leftOut.paid)} in this range.`}
+          </Notice>
+        )}
+        {t.costMissing > 0 && (
+          <Notice tone="amber">
+            {n(t.costMissing)} payments ({rs(t.costMissingNet)}) are for products with no cost price, so they are left out of profit —{' '}
+            <Link to="/health" className="underline">add the cost in Data health</Link>.
+          </Notice>
+        )}
+      </div>
 
       <Card className="mt-4" title="By type of payment">
         <div className="flex flex-wrap gap-2">
@@ -61,7 +92,7 @@ export default function Payments() {
         </div>
         <p className="mt-3 text-xs text-ink-2">
           A return's payment holds the sale, the refund and the return shipping, so it is usually a small loss. An RTO's sale and refund cancel out;
-          it costs the ₹7 packet. Goods that come back in good condition are not charged.
+          it costs its packet. Goods that come back in good condition are not charged.
         </p>
       </Card>
 
@@ -95,6 +126,30 @@ export default function Payments() {
       <SkuTable rows={data.skus} selected={code} onSelect={setCode} />
       <PaymentList filters={filters} code={code} onClear={() => setCode('')} />
     </Loading>
+  );
+}
+
+/**
+ * What the EMIs took from the profit, and the next one to expect. Every EMI counts in
+ * full here, the part that pays the loan back too: this is what is left to keep.
+ */
+function EmiSub({ emi }) {
+  const parts = [
+    emi.meeshoLoan && `${rs(emi.meeshoLoan)} Meesho loan`,
+    emi.loans && `${rs(emi.loans)} loan EMIs`,
+    emi.otherCosts && `${rs(emi.otherCosts)} other costs`,
+  ].filter(Boolean);
+  return (
+    <>
+      {parts.length ? `Less ${parts.join(', ')}` : 'No EMIs paid in this range'}
+      {emi.next && (
+        <div>
+          <Link to="/payments/costs" className="underline">
+            Next EMI {rs(emi.next.amount)} on {niceDate(emi.next.date)}{emi.next.also ? `, and ${n(emi.next.also)} more` : ''}
+          </Link>
+        </div>
+      )}
+    </>
   );
 }
 

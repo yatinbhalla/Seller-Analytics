@@ -92,7 +92,7 @@ It merges them per order line and works out real profit from every payment recei
   - payment windows
   - packs of 1, 2 and 4 drawing on one shared stock shelf
 - **Automated** the daily routine. A nightly Claude scheduled task downloads the reports in the seller's own Chrome, and a local script works out what's missing, imports it and raises a WhatsApp alert only when something needs attention.
-- **Validated** with 116 automated tests, including golden tests that run on real export files when they are present.
+- **Validated** with 150 automated tests, including golden tests that run on real export files when they are present.
 
 ---
 
@@ -107,6 +107,8 @@ It merges them per order line and works out real profit from every payment recei
 - 💸 **Profit from every payment received.** Each payment is analysed when it arrives: money received − cost of goods − ₹7 packet. Orders not paid yet carry no profit; they are money to come.
 - 🔍 **Why the same SKU is paid differently.** For each SKU: the usual payout, the lowest and highest, what the platform keeps, and which part of the payment moves it. On Meesho that is the seller's own price, because Meesho adds its shipping on top for the buyer; on Flipkart it is the price the buyer paid, shipping and fees. Each payment's gap from the usual one splits into those parts, to the rupee, and each listing copy of a code shows its own payout.
 - 📅 **Any payment day, opened up.** Click a day on the profit chart, or a payment's date, to see that day: the bank payments it came in, what the money was for, each SKU against its usual payout, and every payment line. A line opens to show how it adds up to the paisa, the order it was for and that order's other payments.
+- 🧾 **Profit after the costs no payment file shows.** Enter loan EMIs, ads paid by wallet top-up, rent, staff and bills once, or as repeating payments. Home and the profit breakdown then show the profit after them, on the dates they were paid. Of a loan EMI, only the interest and fees count against profit; the rest pays the loan back, so the stock it bought is never counted twice.
+- 🏦 **What reached the bank, and the profit after EMI.** Meesho's loan settlements are read from its payments list every night, so each payment day shows what really reached the bank. **Profit after EMI** takes every EMI off in full and shows the next one due.
 - 🎨 **Simple and colour-coded.** Eight areas, each with its own colour. Priorities in red, amber and blue; money in green, money out in red.
 - ↩️ **Returns that tell you why.** Reasons and sub-reasons per product and platform, RTO vs customer returns, return cost, and returns still open after 30 days (worth a claim).
 - 📦 **Stock that follows dispatches.** Packs of 1, 2 and 4 and `_SET` variation listings share one shelf. Good returns restock; damaged and lost ones are written off.
@@ -197,8 +199,17 @@ The preview also lists any **new SKU codes**, which you can give a cost right th
   - **RTO:** sale and refund cancel out; it costs the ₹7 packet, plus the cost price if the parcel did not come back fine.
   - **Penalties, claims and ads:** counted as paid.
   - **An order not paid yet** has no profit. It shows as money to come, by due date.
+- **Other costs** are the money no payment file shows, entered on Payments → Other costs: loan EMIs, ads paid from the bank or a card (such as Flipkart ads wallet top-ups; Meesho ads are already in its payment file), rent, staff and bills. Each payment counts on the date it was paid, up to today, and **profit after other costs** = profit from payments − other costs.
+  - **A loan's EMIs:** only what they add up to above the money the loan put in the bank (interest and any fee) is a cost, spread evenly over the EMIs to the paisa. The rest of each EMI is the loan paid back: money out, but not a cost.
+  - **A loan whose amount received isn't known yet** can still be entered. Its EMIs count in the profit after EMI, and its interest counts once the amount is filled in.
+  - A cost tied to a platform counts with it. One for the whole business is left out while a platform is picked, and every other cost is left out while a category is picked, with a note saying how much.
+- **What reached the bank:** Meesho takes its Instant Cash loan EMIs ("loan settlements") out of each payout before sending it. They are on no payment file, so the nightly run reads every amount on Meesho's 30-day payments list. Each row must add up to its net amount to the paisa before it is saved.
+  - A payment day shows one bank payment per NEFT, with its loan settlement and the amount that reached the bank.
+  - Meesho's ads lines carry a campaign number, not a bank reference, so they join that day's payment.
+  - Where Meesho's own Excel and its list disagree, the day shows by how much.
+- **Profit after EMI** = profit from payments − every EMI paid in the range, in full (Meesho's loan settlements and the loans on Other costs) − the other costs. It is what is left to keep, and the Payments page shows the next EMI due.
 - **Why payouts differ:** every payment line adds up exactly to its parts (price, refund, shipping, commission, fees, TCS/TDS, deductions). The usual payout of a SKU is its middle kept-sale payment, so any payment's gap from it splits exactly into those parts.
-- **Packaging** is charged once per packet whatever the pack size, and is never reversed on a return or RTO, because the packet and label are gone.
+- **Packaging** is charged once per packet whatever the pack size, and is never reversed on a return or RTO, because the packet and label are gone. Like a cost, a change in Settings → General takes effect from a date, so packets sent earlier keep the figure they had.
 - **TCS and TDS** are held back from payouts but claimed back, so they're never in profit. The **TCS & TDS** page shows them by month and by payment.
 - **GST:** profit is shown **before GST** by default, for sellers who offset GST on sales with input credit on purchases. Switch it on in Settings → General to take each kept sale's GST off profit.
 - **Return cost** = return/RTO charges + ₹7 packaging lost + the cost of anything that came back damaged or lost.
@@ -273,12 +284,13 @@ Buyer names and addresses come from the label PDFs (and Flipkart's cancellations
 The marketplaces offer no free API for these reports, so the download is done the way the seller does it, in the browser.
 
 - **The browsing.** A [Claude scheduled task](https://claude.com/claude-code) runs at 00:01 in the seller's own Chrome, which is already signed in. It follows the walkthrough in [`docs/auto-download.md`](docs/auto-download.md):
-  - **Meesho:** delivered returns, in-transit returns, payments.
+  - **Meesho:** delivered returns, in-transit returns, payments, and every amount on the 30-day payments list (loan settlements and what reached the bank), read from the page.
   - **Flipkart:** closed and created returns, cancellations, prepaid and postpaid payments.
 - **The exact part** lives in this repo, in [`src/fetch/nightly.js`](src/fetch/nightly.js):
 
   ```bash
   npm run fetch -- plan                 # what to download tonight (JSON): ranges per step, payments already imported
+  npm run fetch -- payouts -            # save Meesho's payments list as the plan's reader printed it (stdin)
   npm run fetch -- import               # import tonight's downloads with the usual checks; commit clean files
   npm run fetch -- mark <step> <date>   # record a step as done; it only moves forward
   npm run fetch -- status               # the saved state
@@ -313,8 +325,8 @@ Eight areas in the menu, each with its own colour. Areas with more than one page
 
 | Area | Tabs | What it answers |
 |---|---|---|
-| **Home** | | Money received, profit by payment day (click a day to open it), money to come, what needs attention, best and worst products |
-| **Payments** | Payments · Profit breakdown · Money to come · TCS & TDS | Every payment and its profit; each payment day in full; why the same SKU is paid differently; a breakdown that always adds up; unpaid orders by due date; held-back tax |
+| **Home** | | Money received, profit after other costs, profit by payment day (click a day to open it), money to come, what needs attention, best and worst products |
+| **Payments** | Payments · Profit breakdown · Other costs · Money to come · TCS & TDS | Every payment and its profit; each payment day in full, down to what reached the bank; profit after EMI and the next EMI due; why the same SKU is paid differently; a breakdown that always adds up, down to the profit after other costs; loan EMIs, rent and other costs you enter, and Meesho's loan settlements; unpaid orders by due date; held-back tax |
 | **Products** | | Every product → pack size → code, with money received and profit from payments, and a platform-compare toggle |
 | **Orders** | Orders · Returns · Customers | Every order line with its buyer and whether it's paid; return reasons, cost and areas; every buyer with their history |
 | **Stock** | | On-hand per shelf, packs you can make, days of cover, value |
@@ -365,14 +377,14 @@ Seller-Analytics/
 | **Parsing** | SheetJS · `pdfjs-dist` · `fflate` · `zod` | Excel/CSV read as text; PDF labels rebuilt line by line; zips unpacked in memory |
 | **AI** | `@google/generative-ai` · Gemini Flash-Lite chain | Function calling over the app's own metrics; free tier is enough |
 | **Automation** | Claude scheduled task + Claude in Chrome · `src/fetch/nightly.js` | Uses the seller's signed-in browser; all catch-up and import logic stays in code |
-| **Tests** | Vitest | 116 tests; golden tests on real exports when `samples/` has them |
+| **Tests** | Vitest | 150 tests; golden tests on real exports when `samples/` has them |
 
 ---
 
 ## 🧪 Testing
 
 ```bash
-npm test          # 116 tests
+npm test          # 150 tests
 npm run build     # production client into dist/
 ```
 

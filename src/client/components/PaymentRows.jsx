@@ -180,7 +180,12 @@ export function PaymentDetail({ p, usualBasis = 'the middle of its kept sales' }
           {(p.kind === 'return' || p.kind === 'rto') && (
             <Fact label="Goods">{p.restocked ? 'Back on the shelf in good condition, so not lost' : 'Not back on the shelf in good condition (yet), so counted as lost'}</Fact>
           )}
-          {p.ref && <Fact label="Bank payment"><span className="font-mono">{p.ref}</span></Fact>}
+          {p.ref && (
+            // Meesho's ads lines carry their campaign number; referral lines their reward ID.
+            <Fact label={p.platform === 'meesho' && p.txnType === 'ads' ? 'Ad campaign' : p.platform === 'meesho' && p.txnType === 'referral' ? 'Reward ID' : 'Bank payment'}>
+              <span className="font-mono">{p.ref}</span>
+            </Fact>
+          )}
           {p.costMissing && <Fact label="Cost price"><Link to="/health" className="underline">None yet for {p.code}: add it in Data health</Link></Fact>}
         </dl>
       </section>

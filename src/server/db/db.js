@@ -8,11 +8,15 @@ export const DATA_DIR = path.resolve(process.env.ANALYTICS_DATA_DIR || 'data');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const KEEP_BACKUPS = 30;
 
+/**
+ * Packaging in a new database: ₹7 per shipped packet — material, tape, label. Charged
+ * on returns and RTO too, because the packet was made either way. The seller changes
+ * it in Settings from a date (packaging_costs), so packets before that keep theirs.
+ */
+export const DEFAULT_PACKAGING_PAISE = 700;
+
 /** Defaults written once; the seller changes them in Settings afterwards. */
 export const DEFAULT_SETTINGS = {
-  // ₹7 per shipped packet — material, tape, label. Charged on returns and RTO too,
-  // because the packet was made either way.
-  packaging_paise: '700',
   // A closed, received return with no condition in the file is treated as resellable.
   // The seller can mark any one damaged, which keeps it out of stock.
   default_return_condition: 'good',
@@ -98,6 +102,19 @@ function migrate(db) {
     }
   }
   for (const sql of ADDED_INDEXES) db.exec(sql);
+
+  // Packaging was one figure in settings until 2026-11-27, and changing it re-priced
+  // every packet ever sent. Now each change has a date. An older database's figure
+  // becomes the row from the start; a new one starts with the default.
+  if (!db.prepare('SELECT 1 FROM packaging_costs').get()) {
+    db.transaction(() => {
+      const old = Number(db.prepare("SELECT value FROM settings WHERE key = 'packaging_paise'").get()?.value);
+      const moved = Number.isFinite(old) && old >= 0;
+      db.prepare("INSERT INTO packaging_costs (effective_from, paise, note) VALUES ('2000-01-01', ?, ?)")
+        .run(moved ? old : DEFAULT_PACKAGING_PAISE, moved ? 'Moved from Settings when packaging became dated' : null);
+      db.prepare("DELETE FROM settings WHERE key = 'packaging_paise'").run();
+    })();
+  }
 }
 
 export function getDb() {
