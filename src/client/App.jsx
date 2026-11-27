@@ -3,6 +3,7 @@ import FilterBar from './components/FilterBar.jsx';
 import { Tabs } from './components/ui.jsx';
 import Overview from './pages/Overview.jsx';
 import Payments from './pages/Payments.jsx';
+import PaymentDay from './pages/PaymentDay.jsx';
 import MoneyToCome from './pages/MoneyToCome.jsx';
 import Products from './pages/Products.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
@@ -28,6 +29,8 @@ export default function App() {
   const { pathname } = useLocation();
   const area = areaOf(pathname);
   const showFilters = FILTERED.includes(pathname) || pathname.startsWith('/products/');
+  // A payment day is one date, so only the platform and category filters show there.
+  const isDay = pathname.startsWith('/payments/day/');
   const { data: health } = useApi('/reports/health');
   const { data: alerts } = useApi('/reports/alerts');
   const problems = health
@@ -74,11 +77,12 @@ export default function App() {
           ))}
         </nav>
         {area.tabs && <Tabs items={area.tabs} bar={area.bar} />}
-        {showFilters && <FilterBar />}
+        {(showFilters || isDay) && <FilterBar dates={!isDay} />}
         <Routes>
           <Route path="/" element={<Overview />} />
           <Route path="/payments" element={<Payments />} />
           <Route path="/payments/due" element={<MoneyToCome />} />
+          <Route path="/payments/day/:date" element={<PaymentDay />} />
           <Route path="/pnl" element={<PnL />} />
           <Route path="/tax" element={<TaxCredits />} />
           <Route path="/products" element={<Products />} />

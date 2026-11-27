@@ -1,8 +1,6 @@
 import { useState } from 'react';
-import {
-  Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from 'recharts';
-import { niceDate, PLATFORMS, rs, rsShort } from '../lib/format.js';
+import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { niceDate, PLATFORMS, rs, rsShort, shiftDays } from '../lib/format.js';
 
 const axisProps = {
   stroke: 'var(--axis)',
@@ -10,56 +8,75 @@ const axisProps = {
   tickLine: false,
 };
 
-/** Tooltip: values lead (strong), series name follows; series keyed by a short line, not a box. */
-function TrendTooltip({ active, payload, label, valueKey }) {
-  if (!active || !payload?.length) return null;
+/** The day's total leads (strong), then each platform; a day without payments says so. */
+function DayTooltip({ active, payload, label, measure, several, clickable }) {
+  if (!active || !label) return null;
+  const total = payload?.[0]?.payload?.[measure];
   return (
     <div className="rounded-md border border-line bg-raised px-3 py-2 text-xs shadow-sm">
       <div className="mb-1 text-muted">{niceDate(label)}</div>
-      {payload.map((p) => (
-        <div key={p.dataKey} className="flex items-center gap-2">
-          <span className="inline-block h-0.5 w-3" style={{ background: p.color }} />
-          <span className="font-semibold text-ink">{rs(p.value)}</span>
-          <span className="text-ink-2">{p.name}</span>
-        </div>
-      ))}
-      {valueKey && null}
+      {total == null ? (
+        <div className="text-ink-2">No payments</div>
+      ) : (
+        <>
+          <div>
+            <span className="font-semibold text-ink">{rs(total)}</span> <span className="text-ink-2">{measure === 'profit' ? 'profit' : 'received'}</span>
+          </div>
+          {several &&
+            payload
+              .filter((p) => p.value != null)
+              .map((p) => (
+                <div key={p.dataKey} className="flex items-center gap-2">
+                  <span className="inline-block h-2 w-2 rounded-sm" style={{ background: p.color }} />
+                  <span className="text-ink">{rs(p.value)}</span>
+                  <span className="text-ink-2">{p.name}</span>
+                </div>
+              ))}
+          {clickable && <div className="mt-1 text-muted">Click to see this day's payments</div>}
+        </>
+      )}
     </div>
   );
 }
 
+/** The rows with every calendar day between the first and the last, empty where nothing was paid. */
+function everyDay(rows) {
+  const byDay = new Map(rows.map((r) => [r.day, r]));
+  const last = rows[rows.length - 1].day;
+  const out = [];
+  for (let d = rows[0].day; d <= last && out.length < 3700; d = shiftDays(d, 1)) out.push(byDay.get(d) || { day: d });
+  return out;
+}
+
 /**
- * Daily sales (or profit) per platform. One y-axis, one measure — profit and sales
- * are two separate charts, never a dual axis.
+ * Money received (or profit) on each payment day: one bar a day, stacked by platform,
+ * above the line where payments left money and below where they cost it. Every day
+ * from the first payment to the last is on the axis, so the gaps between payments show.
+ * With onDay, clicking a day opens it.
  */
-export function TrendChart({ rows, measure = 'gmv', platforms, empty = 'No orders in this range.' }) {
-  const shown = PLATFORMS.filter((p) => rows.some((r) => r[`${p.key}_${measure}`] != null) && (!platforms?.length || platforms.includes(p.key)));
+export function DayBars({ rows, measure = 'profit', platforms, onDay, empty = 'No payments in this range.' }) {
   if (!rows.length) return <div className="py-10 text-center text-sm text-ink-2">{empty}</div>;
+  const shown = PLATFORMS.filter((p) => rows.some((r) => r[`${p.key}_${measure}`] != null) && (!platforms?.length || platforms.includes(p.key)));
+  const data = everyDay(rows);
+  const pick = (state) => {
+    const day = state?.activeLabel ?? data[Number(state?.activeTooltipIndex)]?.day;
+    if (onDay && day && data.find((d) => d.day === day)?.[measure] != null) onDay(day);
+  };
   return (
     <div>
-      <Legend items={shown.map((p) => ({ label: p.label, color: p.color, kind: 'line' }))} />
-      <div className="h-64">
+      <Legend items={shown.map((p) => ({ label: p.label, color: p.color }))} />
+      <div className={`h-64 ${onDay ? 'cursor-pointer' : ''}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={rows} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+          <BarChart data={data} stackOffset="sign" margin={{ top: 8, right: 16, left: 4, bottom: 0 }} barCategoryGap="15%" onClick={pick}>
             <CartesianGrid stroke="var(--grid)" vertical={false} />
             <XAxis dataKey="day" {...axisProps} tickFormatter={niceDate} minTickGap={24} />
             <YAxis {...axisProps} axisLine={false} tickFormatter={rsShort} width={56} />
             <ReferenceLine y={0} stroke="var(--axis)" />
-            <Tooltip content={<TrendTooltip />} cursor={{ stroke: 'var(--axis)', strokeWidth: 1 }} />
+            <Tooltip content={<DayTooltip measure={measure} several={shown.length > 1} clickable={!!onDay} />} cursor={{ fill: 'var(--wash)' }} />
             {shown.map((p) => (
-              <Line
-                key={p.key}
-                type="monotone"
-                dataKey={`${p.key}_${measure}`}
-                name={p.label}
-                stroke={p.color}
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }}
-                connectNulls
-              />
+              <Bar key={p.key} dataKey={`${p.key}_${measure}`} name={p.label} stackId="day" fill={p.color} isAnimationActive={false} />
             ))}
-          </LineChart>
+          </BarChart>
         </ResponsiveContainer>
       </div>
     </div>

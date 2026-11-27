@@ -81,10 +81,10 @@ export function PriorityBadge({ level }) {
   return <Chip tone={p.tone}>{p.label}</Chip>;
 }
 
-/** Money in green, money out in red; zero and unknown stay plain. */
-export function Money({ paise, className = '' }) {
+/** Money in green, money out in red; zero and unknown stay plain. `exact` keeps the paise. */
+export function Money({ paise, className = '', exact = false }) {
   const tone = paise == null || paise === 0 ? 'text-ink' : paise > 0 ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400';
-  return <span className={`whitespace-nowrap tabular-nums ${tone} ${className}`}>{rs(paise)}</span>;
+  return <span className={`whitespace-nowrap tabular-nums ${tone} ${className}`}>{rs(paise, { exact })}</span>;
 }
 
 /** The tabs of an area (Payments, Orders, Data), underlined in the area's colour. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeDb } from './helpers.js';
 import { contentHash, naturalKey } from '../src/server/importers/keys.js';
-import { loadPayments, paymentList, paymentReport } from '../src/server/metrics/payments.js';
+import { loadPayments, paymentDay, paymentList, paymentReport } from '../src/server/metrics/payments.js';
 import { setSetting } from '../src/server/db/db.js';
 
 /** Insert rows straight into the tables, as a committed import would leave them. */
@@ -29,11 +29,11 @@ function seed(db, { orders = [], returns = [], payments = [] }) {
   payments.forEach((p, i) => {
     const m = { sale: 0, refund: 0, commission: 0, shipping: 0, reverse: 0, tax: 0, penalty: 0, claim: 0, ads: 0, ...p };
     const net = m.sale + m.refund + m.commission + m.shipping + m.reverse + m.tax + m.penalty + m.claim + m.ads;
-    db.prepare(`INSERT INTO settlement_lines (natural_key, platform, order_item_key, sku, code, txn_type, payment_date, sale_paise, refund_paise,
-                commission_paise, shipping_paise, reverse_ship_paise, tax_withheld_paise, penalty_paise, claim_paise, ads_paise, net_paise,
-                import_id, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'h')`)
+    db.prepare(`INSERT INTO settlement_lines (natural_key, platform, order_item_key, sku, code, txn_type, payment_date, settlement_ref, sale_paise,
+                refund_paise, commission_paise, shipping_paise, reverse_ship_paise, tax_withheld_paise, penalty_paise, claim_paise, ads_paise,
+                net_paise, import_id, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'h')`)
       .run(naturalKey(p.platform || 'meesho', 'main', `${p.key || 'none'}|${p.type || 'sale'}|${i}`), p.platform || 'meesho', p.key || null, p.sku || null,
-        p.sku ? p.sku.split('/')[0] : null, p.type || 'sale', p.date || '2026-10-12', m.sale, m.refund, m.commission, m.shipping,
+        p.sku ? p.sku.split('/')[0] : null, p.type || 'sale', p.date || '2026-10-12', p.ref || null, m.sale, m.refund, m.commission, m.shipping,
         m.reverse, m.tax, m.penalty, m.claim, m.ads, net, imp);
   });
 }
@@ -252,5 +252,82 @@ describe('why the same SKU is paid differently', () => {
     });
     const sku = paymentReport(db, {}).skus.find((s) => s.code === 'WH_MFO');
     expect(sku.payout.byListing.map((l) => [l.sku, l.n, l.payout]).sort()).toEqual([['WH_MFO/1', 2, 13000], ['WH_MFO/40365', 2, 16000]]);
+  });
+});
+
+describe('one payment day', () => {
+  // 12 Oct: two Meesho bank payments (a sale and a return; ads) and one from Flipkart.
+  // b_1's sale was paid on 8 Oct, its return on the 12th; f_1 is paid on the 14th.
+  const seedDays = (db) =>
+    seed(db, {
+      orders: [
+        { key: 'a_1', sku: 'WH_MFO/1', total: 20000 },
+        { key: 'b_1', sku: 'WH_MFO/1', total: 20000 },
+        { key: 'c_1', sku: 'TC_BT/1', total: 30000, platform: 'flipkart' },
+        { key: 'e_1', sku: 'WH_MFO/1', total: 20000 },
+        { key: 'f_1', sku: 'WH_MFO/1', total: 20000 },
+      ],
+      returns: [{ key: 'b_1', sku: 'WH_MFO/1' }],
+      payments: [
+        { key: 'e_1', sku: 'WH_MFO/1', sale: 18000, date: '2026-10-08', ref: 'M0' },
+        { key: 'b_1', sku: 'WH_MFO/1', sale: 18000, date: '2026-10-08', ref: 'M0' },
+        { key: 'a_1', sku: 'WH_MFO/1', sale: 20000, shipping: -4000, tax: -100, ref: 'M1' },
+        { key: 'b_1', sku: 'WH_MFO/1', type: 'return', refund: -18000, reverse: -6500, ref: 'M1' },
+        { type: 'ads', ads: -5000, ref: 'M2' },
+        { key: 'c_1', sku: 'TC_BT/1', sale: 30000, commission: -3000, shipping: -6000, platform: 'flipkart', ref: 'F1' },
+        { key: 'f_1', sku: 'WH_MFO/1', sale: 18000, date: '2026-10-14', ref: 'M3' },
+      ],
+    });
+
+  it("adds up to the chart's day, by bank payment and by SKU, with the payment days either side", () => {
+    const db = makeDb();
+    seedDays(db);
+    const day = paymentDay(db, '2026-10-12');
+    const chart = paymentReport(db, {}).days.find((d) => d.day === '2026-10-12');
+    expect([day.total.net, day.total.profit]).toEqual([chart.received, chart.profit]);
+    expect([day.total.payments, day.total.net, day.total.profit]).toEqual([4, 7400, 3300 - 12500 - 5000 + 5300]);
+    expect(day.bank.map((b) => [b.platform, b.ref, b.payments, b.net])).toEqual([
+      ['flipkart', 'F1', 1, 21000], ['meesho', 'M2', 1, -5000], ['meesho', 'M1', 2, 15900 - 24500],
+    ]);
+    expect(day.skus.map((s) => [s.code, s.received, s.profit])).toEqual([['TC_BT', 21000, 5300], ['WH_MFO', -8600, 3300 - 12500]]);
+    expect([day.prev, day.next]).toEqual(['2026-10-08', '2026-10-14']);
+  });
+
+  it('keeps to the platform filter, but not to the date range', () => {
+    const db = makeDb();
+    seedDays(db);
+    const day = paymentDay(db, '2026-10-12', { platforms: ['flipkart'], from: '2026-11-01', to: '2026-11-30' });
+    expect(day.rows.map((r) => r.itemKey)).toEqual(['c_1']);
+    expect([day.prev, day.next]).toEqual([null, null]);
+  });
+
+  it('shows how each payment adds up, from its price to the bank and on to its profit, and its order\'s other payments', () => {
+    const db = makeDb();
+    seedDays(db);
+    const rows = paymentDay(db, '2026-10-12').rows;
+    const a = rows.find((r) => r.itemKey === 'a_1');
+    expect(a.steps).toEqual([
+      { label: 'Your price (buyer price less Meesho shipping)', value: 16000 },
+      { label: 'TCS / TDS held back', value: -100 },
+      { label: '= Paid into your bank', value: 15900, subtotal: true },
+      { label: 'TCS / TDS, claimed back', value: 100 },
+      { label: 'Cost of goods', value: -12000 },
+      { label: 'Packet', value: -700 },
+      { label: '= Profit', value: 3300, subtotal: true },
+    ]);
+    expect(paymentList(db, {}).rows.find((r) => r.itemKey === 'a_1').steps).toEqual(a.steps);
+    const b = rows.find((r) => r.itemKey === 'b_1');
+    expect(b.steps.map((s) => [s.label, s.value])).toEqual([
+      ['Refund', -18000], ['Return shipping', -6500], ['= Paid into your bank', -24500], ['Cost of goods back: item restocked', 12000], ['= Profit', -12500],
+    ]);
+    expect(b.others.map((o) => [o.date, o.kind, o.net, o.profit])).toEqual([['2026-10-08', 'sale', 18000, 18000 - 12000 - 700]]);
+  });
+
+  it('a day without payments is empty but still steps to the payment days either side', () => {
+    const db = makeDb();
+    seedDays(db);
+    const day = paymentDay(db, '2026-10-10');
+    expect([day.total.payments, day.rows.length, day.bank.length]).toEqual([0, 0, 0]);
+    expect([day.prev, day.next]).toEqual(['2026-10-08', '2026-10-12']);
   });
 });

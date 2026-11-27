@@ -338,6 +338,100 @@ export function explainPayment(e, usual) {
 }
 
 /**
+ * How one payment adds up: its parts (named as the seller prices on that platform, see
+ * viewOf) down to what reached the bank, then on to the profit it left. TCS/TDS is held
+ * back from the bank amount but claimed back, so it counts back into profit.
+ */
+export function paymentSteps(e) {
+  const steps = Object.keys(PARTS)
+    .filter((part) => e.view[part] !== 0)
+    .map((part) => ({ label: part === 'tax' ? 'TCS / TDS held back' : partLabel(e.platform, part), value: e.view[part] }));
+  steps.push({ label: '= Paid into your bank', value: e.net, subtotal: true });
+  if (e.taxBack) steps.push({ label: 'TCS / TDS, claimed back', value: e.taxBack });
+  if (e.gst) steps.push({ label: e.gst > 0 ? 'GST on the sale' : 'GST back on the reversed sale', value: -e.gst });
+  if (e.cost == null) steps.push({ label: 'Cost of goods: no cost price yet', value: null });
+  else if (e.cost) steps.push({ label: e.cost > 0 ? 'Cost of goods' : 'Cost of goods back: item restocked', value: -e.cost });
+  if (e.packet) steps.push({ label: 'Packet', value: -e.packet });
+  steps.push({ label: '= Profit', value: e.profit, subtotal: true });
+  return steps;
+}
+
+/** Payments by order, to show an order's other payments next to one of them. */
+function byOrderOf(events) {
+  const out = new Map();
+  for (const e of events) {
+    if (!e.orderKey) continue;
+    if (!out.has(e.orderKey)) out.set(e.orderKey, []);
+    out.get(e.orderKey).push(e);
+  }
+  return out;
+}
+
+/** A payment line as the lists show it: how it adds up, against its SKU's usual one, and its order's other payments. */
+function detailed(e, payouts, byOrder) {
+  return {
+    ...e,
+    kindLabel: KINDS[e.kind],
+    steps: paymentSteps(e),
+    vsUsual: explainPayment(e, payouts.get(skuKey(e))),
+    others: (byOrder.get(e.orderKey) || [])
+      .filter((o) => o.id !== e.id)
+      .map((o) => ({ id: o.id, date: o.date, kind: o.kind, net: o.net, profit: o.profit })),
+  };
+}
+
+/** One row per SKU (platform, code, pack size) for a set of payments, most money first. */
+function skuRows(events, payouts) {
+  return [...moneyBy(events, (e) => (e.code ? skuKey(e) : null))].map(([key, m]) => {
+    const [platform, code, qty] = key.split('|');
+    const sample = events.find((e) => e.code && skuKey(e) === key);
+    const sales = m.byKind.sale;
+    return {
+      key, platform, code, qty: Number(qty), product: sample?.productName || null, productId: sample?.productId ?? null,
+      payments: m.payments, sales: sales.n, returns: m.byKind.return.n, rto: m.byKind.rto.n,
+      received: m.net, salesNet: sales.net, profit: m.profit, costMissing: m.costMissing,
+      profitPerSale: sales.n ? Math.round(sales.profit / sales.n) : null,
+      payout: payouts.get(key) || null,
+    };
+  }).sort((a, b) => b.received - a.received);
+}
+
+/**
+ * One payment day, as a click on the profit chart opens it: what came in and in which
+ * bank payments, what it was for, the profit it left, and every payment line with how
+ * it adds up. The platform and category filters apply; the date range does not. Each
+ * sale is compared with its SKU's usual payout over all its payments, so a quiet day
+ * still has something to compare with. prev and next are the neighbouring payment days.
+ */
+export function paymentDay(db, date, f = {}) {
+  const all = loadPayments(db);
+  const scoped = filterPayments(all, { ...f, from: null, to: null });
+  const events = scoped.filter((e) => e.date === date);
+  const payouts = skuPayouts(scoped);
+  const byOrder = byOrderOf(all);
+  const total = finishMoney(events.reduce(addPayment, emptyMoney()));
+  const days = [...new Set(scoped.map((e) => e.date).filter(Boolean))].sort();
+  // One bank payment per platform and reference (NEFT / UTR); Shopsy is paid with Flipkart.
+  const bankKey = (e) => `${e.platform === 'meesho' ? 'meesho' : 'flipkart'}|${e.ref || ''}`;
+  const bank = [...moneyBy(events, bankKey)]
+    .map(([k, m]) => {
+      const cut = k.indexOf('|');
+      return { platform: k.slice(0, cut), ref: k.slice(cut + 1) || null, shopsy: events.some((e) => e.platform === 'shopsy' && bankKey(e) === k), ...m };
+    })
+    .sort((a, b) => b.net - a.net);
+  return {
+    date,
+    prev: days.filter((d) => d < date).at(-1) || null,
+    next: days.find((d) => d > date) || null,
+    total,
+    breakdown: breakdown(total),
+    bank,
+    skus: skuRows(events, payouts),
+    rows: [...events].reverse().map((e) => detailed(e, payouts, byOrder)),
+  };
+}
+
+/**
  * The Payments page and the money on Home: totals, by day, by platform, by SKU, and
  * month by month, all by payment date.
  */
@@ -357,20 +451,7 @@ export function paymentReport(db, f = {}, today = localToday()) {
     return d;
   });
   const byPlatform = moneyBy(events, (e) => e.platform);
-  const payouts = skuPayouts(events);
-  const bySkuMoney = moneyBy(events, (e) => (e.code ? skuKey(e) : null));
-  const skus = [...bySkuMoney].map(([key, m]) => {
-    const [platform, code, qty] = key.split('|');
-    const sample = events.find((e) => e.code && skuKey(e) === key);
-    const sales = m.byKind.sale;
-    return {
-      key, platform, code, qty: Number(qty), product: sample?.productName || null, productId: sample?.productId ?? null,
-      payments: m.payments, sales: sales.n, returns: m.byKind.return.n, rto: m.byKind.rto.n,
-      received: m.net, profit: m.profit, costMissing: m.costMissing,
-      profitPerSale: sales.n ? Math.round(sales.profit / sales.n) : null,
-      payout: payouts.get(key) || null,
-    };
-  }).sort((a, b) => b.received - a.received);
+  const skus = skuRows(events, skuPayouts(events));
 
   const products = [...moneyBy(events, (e) => e.productId ?? (e.rawCode ? `code:${e.rawCode}` : null))]
     .map(([key, m]) => {
@@ -437,8 +518,10 @@ export function breakdown(t) {
  * its SKU's usual payment.
  */
 export function paymentList(db, f = {}, { kind = '', code = '', q = '', limit = 200, offset = 0 } = {}) {
-  const events = filterPayments(loadPayments(db), f);
+  const all = loadPayments(db);
+  const events = filterPayments(all, f);
   const payouts = skuPayouts(events);
+  const byOrder = byOrderOf(all);
   const needle = q.trim().toLowerCase();
   const rows = events
     .filter((e) => (!kind || e.kind === kind) && (!code || e.code === code)
@@ -446,11 +529,7 @@ export function paymentList(db, f = {}, { kind = '', code = '', q = '', limit = 
     .reverse();
   return {
     count: rows.length,
-    rows: rows.slice(offset, offset + limit).map((e) => ({
-      ...e,
-      kindLabel: KINDS[e.kind],
-      vsUsual: explainPayment(e, payouts.get(skuKey(e))),
-    })),
+    rows: rows.slice(offset, offset + limit).map((e) => detailed(e, payouts, byOrder)),
   };
 }
 

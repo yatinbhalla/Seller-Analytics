@@ -2,12 +2,9 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { qs, useApi } from '../lib/api.js';
 import { useFilters } from '../lib/filters.jsx';
-import { n, niceDate, pct, rs } from '../lib/format.js';
+import { n, pct, rs } from '../lib/format.js';
 import { Button, Card, Chip, Empty, ErrorBox, Input, KIND_TONE, Loading, Money, Notice, PageHeader, PlatformTag, Select, Tile } from '../components/ui.jsx';
-
-const KIND_LABEL = {
-  sale: 'Sale', return: 'Return', rto: 'RTO', cancelled: 'Cancelled', penalty: 'Penalty', claim: 'Claim', ads: 'Ads', tax: 'TCS / TDS', other: 'Other',
-};
+import { KIND_LABEL, PaymentTable } from '../components/PaymentRows.jsx';
 
 /**
  * Every payment received, and the profit it left. Profit is counted when the money
@@ -213,60 +210,8 @@ function PaymentList({ filters, code, onClear }) {
     >
       {!data ? <Empty>Loading…</Empty> : !data.rows.length ? <Empty>No payments match.</Empty> : (
         <>
-          <div className="overflow-x-auto">
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>Paid on</th>
-                  <th>Type</th>
-                  <th>SKU</th>
-                  <th className="r">Price</th>
-                  <th className="r">Taken off</th>
-                  <th className="r">Received</th>
-                  <th className="r">Cost and packet</th>
-                  <th className="r">Profit</th>
-                  <th>Against usual</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.rows.map((p) => {
-                  // On Meesho the price is the seller's own (buyer price less Meesho's shipping).
-                  const price = p.view.price + p.view.refund;
-                  const takenOff = p.net - price;
-                  return (
-                    <tr key={p.id}>
-                      <td className="whitespace-nowrap">{niceDate(p.date)}<div className="text-xs text-muted"><PlatformTag platform={p.platform} /></div></td>
-                      <td><Chip tone={KIND_TONE[p.kind]}>{KIND_LABEL[p.kind]}</Chip></td>
-                      <td>
-                        <div className="text-ink">{p.sku || '—'}</div>
-                        {p.orderId && <div className="text-xs text-muted">{p.orderId}</div>}
-                      </td>
-                      <td className="r">
-                        {price ? rs(price) : '—'}
-                        {p.buyerShipping > 0 && price > 0 && <div className="text-[11px] text-muted">buyer paid +{rs(p.buyerShipping)} shipping</div>}
-                      </td>
-                      <td className="r">{takenOff ? <Money paise={takenOff} /> : '—'}</td>
-                      <td className="r"><Money paise={p.net} /></td>
-                      <td className="r text-ink-2">{p.cost || p.packet ? rs(-(p.cost || 0) - p.packet) : '—'}</td>
-                      <td className="r">{p.profit == null ? <span className="text-xs text-muted">no cost price</span> : <Money paise={p.profit} />}</td>
-                      <td className="text-xs">
-                        {p.vsUsual ? (
-                          p.vsUsual.gap === 0 ? <span className="text-muted">usual</span> : (
-                            <span title={p.vsUsual.parts.map((x) => `${x.label} ${x.diff > 0 ? '+' : '−'}${rs(Math.abs(x.diff))}`).join(', ')}>
-                              <Money paise={p.vsUsual.gap} />
-                              <span className="text-ink-2">
-                                {' '}· {p.vsUsual.parts.slice(0, 2).map((x) => `${x.label.toLowerCase()} ${x.diff > 0 ? '+' : '−'}${rs(Math.abs(x.diff))}`).join(', ')}
-                              </span>
-                            </span>
-                          )
-                        ) : <span className="text-muted">—</span>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <p className="mb-2 text-xs text-ink-2">Click a payment to see how it adds up and the order it was for; click its date to see that whole day.</p>
+          <PaymentTable rows={data.rows} showDate usualBasis="the middle of its kept sales in these dates" />
           {data.count > data.rows.length && (
             <div className="mt-3 flex items-center gap-3 text-sm text-ink-2">
               Showing {n(data.rows.length)} of {n(data.count)}

@@ -150,10 +150,11 @@ export function finish(t) {
  * Economics for every line, then totals for the whole set and for each group.
  *
  * Estimators are built from ALL loaded lines, not only the filtered ones, so viewing
- * one product does not starve its estimates of data.
+ * one product does not starve its estimates of data. `today` dates their window;
+ * left out, it is the real today.
  */
-export function analyse(allLines, lines, ctx, groupBy) {
-  const est = buildEstimators(allLines, ctx);
+export function analyse(allLines, lines, ctx, groupBy, today) {
+  const est = buildEstimators(allLines, ctx, today);
   const total = emptyTotals();
   const groups = new Map();
   const perLine = [];

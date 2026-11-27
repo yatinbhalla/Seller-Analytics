@@ -9,7 +9,7 @@ import { stageFiles, discardImport, setAccepted } from '../importers/stage.js';
 import { commitImports, revertImport } from '../importers/commit.js';
 import { overview, products, productDetail, orderList, returnsReport, pnl, paymentsDue, taxCredits } from '../metrics/reports.js';
 import { dataHealth } from '../metrics/health.js';
-import { paymentList, paymentReport } from '../metrics/payments.js';
+import { paymentDay, paymentList, paymentReport } from '../metrics/payments.js';
 import { findAnomalies, setAnomalyReview } from '../metrics/anomalies.js';
 import { areaReport, customerDetail, customerList } from '../metrics/customers.js';
 import { stockReport, addMove, stockHistory, deleteManualMove, setRecipe } from '../inventory/ledger.js';
@@ -121,6 +121,11 @@ router.get('/reports/payments', wrap((req) => paymentReport(getDb(), { ...filter
 router.get('/reports/payments/list', wrap((req) => paymentList(getDb(), { ...filters(req.query), code: req.query.code || null }, {
   kind: String(req.query.kind || ''), q: String(req.query.q || ''), limit: Math.min(Number(req.query.limit) || 200, 1000), offset: Number(req.query.offset) || 0,
 })));
+// One payment day, opened from the profit chart: every line paid that day and its profit.
+router.get('/reports/payments/day/:date', wrap((req) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(req.params.date)) throw new Error('Give the day as YYYY-MM-DD.');
+  return paymentDay(getDb(), req.params.date, filters(req.query));
+}));
 router.get('/reports/payments-due', wrap((req) => paymentsDue(getDb(), filters(req.query))));
 router.get('/reports/tax-credits', wrap((req) => taxCredits(getDb(), filters(req.query))));
 

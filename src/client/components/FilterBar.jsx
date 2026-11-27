@@ -3,8 +3,11 @@ import { PLATFORMS } from '../lib/format.js';
 import { useApi } from '../lib/api.js';
 import { Input, Select } from './ui.jsx';
 
-/** One row above the content it scopes: date range first, then platforms, then category. */
-export default function FilterBar() {
+/**
+ * One row above the content it scopes: date range first, then platforms, then category.
+ * `dates={false}` leaves the range out, for a page about a single day.
+ */
+export default function FilterBar({ dates = true }) {
   const { filters, setFilters } = useFilters();
   const { data: categories } = useApi('/catalog/categories');
 
@@ -16,35 +19,39 @@ export default function FilterBar() {
 
   return (
     <div className="mb-5 flex flex-wrap items-center gap-2 border-b border-line pb-4">
-      <Select
-        aria-label="Date range"
-        value={filters.preset}
-        onChange={(e) => {
-          const preset = PRESETS.find((p) => p.key === e.target.value);
-          if (preset) {
-            const [from, to] = preset.range();
-            setFilters({ ...filters, preset: preset.key, from, to });
-          } else {
-            setFilters({ ...filters, preset: 'custom' });
-          }
-        }}
-      >
-        {PRESETS.map((p) => (
-          <option key={p.key} value={p.key}>
-            {p.label}
-          </option>
-        ))}
-        <option value="custom">Custom range…</option>
-      </Select>
-      {filters.preset === 'custom' && (
+      {dates && (
         <>
-          <Input type="date" aria-label="From" value={filters.from || ''} onChange={(e) => setFilters({ ...filters, from: e.target.value || null })} />
-          <span className="text-sm text-muted">to</span>
-          <Input type="date" aria-label="To" value={filters.to || ''} onChange={(e) => setFilters({ ...filters, to: e.target.value || null })} />
+          <Select
+            aria-label="Date range"
+            value={filters.preset}
+            onChange={(e) => {
+              const preset = PRESETS.find((p) => p.key === e.target.value);
+              if (preset) {
+                const [from, to] = preset.range();
+                setFilters({ ...filters, preset: preset.key, from, to });
+              } else {
+                setFilters({ ...filters, preset: 'custom' });
+              }
+            }}
+          >
+            {PRESETS.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.label}
+              </option>
+            ))}
+            <option value="custom">Custom range…</option>
+          </Select>
+          {filters.preset === 'custom' && (
+            <>
+              <Input type="date" aria-label="From" value={filters.from || ''} onChange={(e) => setFilters({ ...filters, from: e.target.value || null })} />
+              <span className="text-sm text-muted">to</span>
+              <Input type="date" aria-label="To" value={filters.to || ''} onChange={(e) => setFilters({ ...filters, to: e.target.value || null })} />
+            </>
+          )}
         </>
       )}
 
-      <div className="ml-2 flex items-center gap-1" role="group" aria-label="Platforms">
+      <div className={`${dates ? 'ml-2 ' : ''}flex items-center gap-1`} role="group" aria-label="Platforms">
         <button
           onClick={() => setFilters({ ...filters, platforms: [] })}
           className={`rounded-md border px-2.5 py-1.5 text-sm ${!filters.platforms.length ? 'border-ink bg-raised font-medium text-ink' : 'border-line text-ink-2 hover:bg-wash'}`}

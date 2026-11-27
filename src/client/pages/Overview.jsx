@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { qs, useApi } from '../lib/api.js';
 import { useFilters } from '../lib/filters.jsx';
 import { n, pct, platformLabel, rs } from '../lib/format.js';
 import { Card, Empty, ErrorBox, Loading, Money, Notice, PageHeader, Tile } from '../components/ui.jsx';
-import { TrendChart } from '../components/Charts.jsx';
+import { DayBars } from '../components/Charts.jsx';
 import { NeedsAttention } from '../components/NeedsAttention.jsx';
 
 /**
@@ -17,6 +17,7 @@ export default function Overview() {
   const { data: due } = useApi(`/reports/payments-due${qs({ platforms: filters.platforms, categoryId: filters.categoryId })}`);
   const { data: alerts } = useApi(`/reports/alerts${qs(filters)}`);
   const [measure, setMeasure] = useState('profit');
+  const navigate = useNavigate();
 
   if (!data) return <><ErrorBox error={error} />{!error && <Empty>Loading…</Empty>}</>;
   const m = data.money;
@@ -81,7 +82,16 @@ export default function Overview() {
           </div>
         }
       >
-        <TrendChart rows={data.trend} measure={measure} platforms={filters.platforms} empty="No payments in this range." />
+        <DayBars
+          rows={data.trend}
+          measure={measure}
+          platforms={filters.platforms}
+          onDay={(day) => navigate(`/payments/day/${day}`)}
+          empty="No payments in this range."
+        />
+        {data.trend.length > 0 && (
+          <p className="mt-2 text-xs text-muted">Click a day to see its payments: what each was for, how it adds up and the profit it left.</p>
+        )}
       </Card>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">

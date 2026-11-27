@@ -330,7 +330,7 @@ export function paymentsDue(db, f, today = localToday()) {
   const max = Number(getSetting(db, 'payment_days_max'));
   const all = loadLines(db, {});
   const lines = filterLines(all, { platforms: f.platforms, categoryId: f.categoryId });
-  const { perLine } = analyse(all, lines, ctx, null);
+  const { perLine } = analyse(all, lines, ctx, null, today);
 
   const bucket = () => ({ lines: 0, paise: 0, byPlatform: {} });
   const out = { min, max, today, notDue: bucket(), dueNow: bucket(), overdue: bucket(), beforePaymentFiles: bucket(), noEstimate: 0, byDay: {} };

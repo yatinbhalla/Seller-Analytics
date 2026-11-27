@@ -81,7 +81,7 @@ export function findAnomalies(db, f = {}, { today = localToday(), reviewed = fal
   const ctx = economicsContext(db);
   const all = loadLines(db, {});
   const lines = filterLines(all.filter((l) => (!f.from || !l.sale_date || l.sale_date >= f.from) && (!f.to || !l.sale_date || l.sale_date <= f.to)), f);
-  const { perLine } = analyse(all, lines, ctx, null);
+  const { perLine } = analyse(all, lines, ctx, null, today);
   const n = (key) => Number(getSetting(db, key));
   const payoutGap = n('alert_payout_gap_pct') / 100;
   const feeJump = 1 + n('alert_fee_jump_pct') / 100;
