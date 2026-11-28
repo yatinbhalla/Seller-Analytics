@@ -92,7 +92,7 @@ It merges them per order line and works out real profit from every payment recei
   - payment windows
   - packs of 1, 2 and 4 drawing on one shared stock shelf
 - **Automated** the daily routine. A nightly Claude scheduled task downloads the reports in the seller's own Chrome, and a local script works out what's missing, imports it and raises a WhatsApp alert only when something needs attention.
-- **Validated** with 150 automated tests, including golden tests that run on real export files when they are present.
+- **Validated** with 151 automated tests, including golden tests that run on real export files when they are present.
 
 ---
 
@@ -198,6 +198,7 @@ The preview also lists any **new SKU codes**, which you can give a cost right th
   - **Return:** the line holds the sale, the refund and the return shipping, so its money is usually a small loss; − ₹7 packet − cost price only if the item did not come back in good condition.
   - **RTO:** sale and refund cancel out; it costs the ₹7 packet, plus the cost price if the parcel did not come back fine.
   - **Penalties, claims and ads:** counted as paid.
+  - **Meesho's affiliate offer:** the seller takes part in a running Meesho offer that recovers a fee of about 1% of the orders it brings (an "Affiliate Fee" of up to 2.5% of the listed price). It counts against profit like any fee, shows as an **offer fee** rather than a penalty, and never raises an alert. A larger affiliate fee is not the offer and is still flagged.
   - **An order not paid yet** has no profit. It shows as money to come, by due date.
 - **Other costs** are the money no payment file shows, entered on Payments → Other costs: loan EMIs, ads paid from the bank or a card (such as Flipkart ads wallet top-ups; Meesho ads are already in its payment file), rent, staff and bills. Each payment counts on the date it was paid, up to today, and **profit after other costs** = profit from payments − other costs.
   - **A loan's EMIs:** only what they add up to above the money the loan put in the bank (interest and any fee) is a cost, spread evenly over the EMIs to the paisa. The rest of each EMI is the loan paid back: money out, but not a cost.
@@ -377,14 +378,14 @@ Seller-Analytics/
 | **Parsing** | SheetJS · `pdfjs-dist` · `fflate` · `zod` | Excel/CSV read as text; PDF labels rebuilt line by line; zips unpacked in memory |
 | **AI** | `@google/generative-ai` · Gemini Flash-Lite chain | Function calling over the app's own metrics; free tier is enough |
 | **Automation** | Claude scheduled task + Claude in Chrome · `src/fetch/nightly.js` | Uses the seller's signed-in browser; all catch-up and import logic stays in code |
-| **Tests** | Vitest | 150 tests; golden tests on real exports when `samples/` has them |
+| **Tests** | Vitest | 151 tests; golden tests on real exports when `samples/` has them |
 
 ---
 
 ## 🧪 Testing
 
 ```bash
-npm test          # 150 tests
+npm test          # 151 tests
 npm run build     # production client into dist/
 ```
 

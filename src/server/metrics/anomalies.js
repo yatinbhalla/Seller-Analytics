@@ -4,6 +4,7 @@ import { analyse } from './aggregate.js';
 import { economicsContext, filterLines, loadLines } from './lines.js';
 import { buyerSummaries } from './customers.js';
 import { paymentsDue } from './reports.js';
+import { offerFeesByOrder } from './offers.js';
 
 /**
  * Alerts: figures in the files that look wrong, so they are checked before they are
@@ -116,6 +117,7 @@ export function findAnomalies(db, f = {}, { today = localToday(), reviewed = fal
   // Any label at all, cancelled ones too: a paid cancelled order has its own alert.
   const labelled = new Set(db.prepare("SELECT platform, order_item_key FROM orders WHERE source IS NOT 'order_report'").all().map((r) => `${FAM(r.platform)}|${r.order_item_key}`));
   const buyers = buyerSummaries(db, {});
+  const offerFees = offerFeesByOrder(db);
 
   const items = [];
   const add = (type, line, { ref, title, detail, amountPaise = null, date }) => {
@@ -143,13 +145,16 @@ export function findAnomalies(db, f = {}, { today = localToday(), reviewed = fal
       }
     }
 
-    if ((l.penalty || 0) < 0) {
+    // Meesho's running affiliate offer takes about 1% of the orders it brings. That is
+    // expected, so only what is taken on top of it is a penalty or recovery (offers.js).
+    const taken = (l.penalty || 0) - (offerFees.get(l.natural_key) || 0);
+    if (taken < 0) {
       add('deduction', l, {
-        title: `${rs(l.penalty)} taken back${l.adjustment_only ? ' on an older order' : ''}`,
+        title: `${rs(taken)} taken back${l.adjustment_only ? ' on an older order' : ''}`,
         detail: l.adjustment_only
           ? 'A recovery or penalty on an order sold before your history in this app.'
           : 'A penalty or recovery on this order, on top of the normal fees.',
-        amountPaise: l.penalty,
+        amountPaise: taken,
         date: l.last_payment_date,
       });
     }

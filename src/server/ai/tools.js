@@ -251,6 +251,9 @@ Rules:
   wallet top-up, rent, staff, bills. Profit after other costs takes them off the profit from
   payments, on the dates they were paid. Of a loan EMI only the interest and fees are a cost; the
   rest pays the loan back, which is money out but not a cost.
+- An "Affiliate offer fee" is Meesho's running affiliate offer the seller takes part in: about
+  1% of an order (₹2–4), expected, so never call it a penalty. A larger affiliate fee is not the
+  offer and is a recovery worth checking.
 - Meesho takes its Instant Cash loan EMIs ("loan settlements") out of its payouts; the app reads
   them from Meesho's payments list, so money received is more than what reached the bank. Profit
   after EMI takes every EMI off in full, the loan paid back too: it is what is left to keep.

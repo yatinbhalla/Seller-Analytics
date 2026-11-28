@@ -40,7 +40,7 @@ export const PRIORITY = {
 
 /** Payment types, as chips. */
 export const KIND_TONE = {
-  sale: 'green', return: 'coral', rto: 'amber', cancelled: 'gray', penalty: 'red', claim: 'blue', ads: 'violet', tax: 'gray', other: 'gray',
+  sale: 'green', return: 'coral', rto: 'amber', cancelled: 'gray', penalty: 'red', offer: 'gray', claim: 'blue', ads: 'violet', tax: 'gray', other: 'gray',
 };
 
 export function Card({ title, action, children, className = '', tone }) {

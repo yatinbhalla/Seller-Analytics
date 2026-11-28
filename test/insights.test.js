@@ -7,6 +7,7 @@ import { buyerKey, normName, paymentMode } from '../src/server/lib/buyer.js';
 import { loadLines } from '../src/server/metrics/lines.js';
 import { areaReport, customerDetail, customerList } from '../src/server/metrics/customers.js';
 import { findAnomalies, setAnomalyReview } from '../src/server/metrics/anomalies.js';
+import { loadPayments } from '../src/server/metrics/payments.js';
 import { buildTools } from '../src/server/ai/tools.js';
 import { addMove, stockHistory, stockReport } from '../src/server/inventory/ledger.js';
 
@@ -69,6 +70,7 @@ function seeder(db) {
         natural_key: naturalKey(platform, 'main', `${s.key}|${s.type || 'sale'}|${n}`), platform, order_item_key: s.key, txn_type: s.type || 'sale',
         payment_date: s.paid || '2026-10-12', sale_paise: s.sale ?? 0, commission_paise: s.commission ?? 0, shipping_paise: s.shipping ?? 0,
         penalty_paise: s.penalty ?? 0, net_paise: s.net, invoice_no: s.invoice ?? null, order_id: s.orderId ?? null,
+        breakdown_json: s.breakdown ? JSON.stringify(s.breakdown) : null,
       });
     },
     ret(r) {
@@ -233,6 +235,31 @@ describe('alerts', () => {
     expect(a.items.filter((x) => x.type === 'paid_cancelled')).toHaveLength(1);
     expect(a.items.some((x) => /N\d_1/.test(x.naturalKey || ''))).toBe(false);
     expect(a.counts.high).toBe(3);
+  });
+
+  it("never flags Meesho's running affiliate offer of about 1%, but still flags a larger affiliate fee", () => {
+    const db = makeDb();
+    const s = seeder(db);
+    const fee = { reason: 'Affiliate Fee', listingPricePaise: 20000 };
+    for (const key of ['OFF_1', 'OFF_2', 'BIG_1', 'MIX_1']) s.order({ key });
+    // The offer's fee on a line of its own (1.2%), and on the sale's own line (1.5%).
+    s.settlement({ key: 'OFF_1', sale: 20000, net: 17000 });
+    s.settlement({ key: 'OFF_1', type: 'adjustment', penalty: -240, net: -240, breakdown: fee });
+    s.settlement({ key: 'OFF_2', sale: 20000, penalty: -300, net: 16700, breakdown: fee });
+    // A 7% affiliate fee is not the offer; nor is a penalty taken on top of the offer's fee.
+    s.settlement({ key: 'BIG_1', sale: 20000, net: 17000 });
+    s.settlement({ key: 'BIG_1', type: 'adjustment', penalty: -1400, net: -1400, breakdown: fee });
+    s.settlement({ key: 'MIX_1', sale: 20000, net: 17000 });
+    s.settlement({ key: 'MIX_1', type: 'adjustment', penalty: -240, net: -240, breakdown: fee });
+    s.settlement({ key: 'MIX_1', type: 'adjustment', penalty: -500, net: -500, breakdown: { reason: 'Late dispatch' } });
+    const a = findAnomalies(db, {}, { today: '2026-10-22' });
+    expect(a.items.filter((x) => x.type === 'deduction').map((x) => [x.naturalKey, x.amountPaise]).sort())
+      .toEqual([['meesho|main|BIG_1', -1400], ['meesho|main|MIX_1', -500]]);
+    // In the payments the offer's own lines are an offer fee, not a penalty, and the money still counts.
+    const adj = loadPayments(db).filter((e) => e.txnType === 'adjustment');
+    expect(adj.map((e) => [e.itemKey, e.kind, e.profit])).toEqual([
+      ['OFF_1', 'offer', -240], ['BIG_1', 'penalty', -1400], ['MIX_1', 'offer', -240], ['MIX_1', 'penalty', -500],
+    ]);
   });
 
   it('Mark OK hides an alert for good; Follow up pins it to the top', () => {

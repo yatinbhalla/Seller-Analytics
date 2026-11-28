@@ -34,13 +34,18 @@ export function dataHealth(db, today = localToday()) {
 
   // Unpaid means past the last day of the window (day 15 can still pay), and only once
   // the payment files cover the day the payment was due by: an order due before the
-  // first imported payment was settled before the history.
+  // first imported payment was settled before the history. That first payment date is
+  // one per platform family, worked out once here: as a subquery per order it scanned
+  // every payment line for each order and took over a minute on a few months of data.
+  const firstPaid = Object.fromEntries(
+    db.prepare(`SELECT ${FAM('s')} AS fam, MIN(s.payment_date) AS d FROM settlement_lines s GROUP BY 1`).all().map((r) => [r.fam, r.d]),
+  );
   const unpaidWhere = `o.cancelled = 0 AND COALESCE(o.invoice_date, o.order_date) < @cutoff
                  AND date(COALESCE(o.invoice_date, o.order_date), '+' || @days || ' days')
-                     >= (SELECT MIN(s.payment_date) FROM settlement_lines s WHERE ${FAM('s')} = ${FAM('o')})
+                     >= (CASE WHEN o.platform = 'meesho' THEN @firstMeesho ELSE @firstFlipkart END)
                  AND NOT EXISTS (SELECT 1 FROM settlement_lines s WHERE ${FAM('s')} = ${FAM('o')} AND s.order_item_key = o.order_item_key)
                  AND NOT EXISTS (SELECT 1 FROM returns r WHERE ${FAM('r')} = ${FAM('o')} AND r.order_item_key = o.order_item_key)`;
-  const unpaidArgs = { cutoff: shift(today, -unpaidDays), days: unpaidDays };
+  const unpaidArgs = { cutoff: shift(today, -unpaidDays), days: unpaidDays, firstMeesho: firstPaid.meesho ?? null, firstFlipkart: firstPaid.flipkart ?? null };
   const unpaid = db
     .prepare(`SELECT o.platform, o.order_item_key, o.sku, COALESCE(o.invoice_date, o.order_date) AS sale_date, o.total_paise
                 FROM orders o WHERE ${unpaidWhere} ORDER BY sale_date LIMIT 500`)

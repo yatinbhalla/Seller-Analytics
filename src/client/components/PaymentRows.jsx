@@ -4,7 +4,7 @@ import { niceDate, rs } from '../lib/format.js';
 import { Chip, KIND_TONE, Money, PlatformTag } from './ui.jsx';
 
 export const KIND_LABEL = {
-  sale: 'Sale', return: 'Return', rto: 'RTO', cancelled: 'Cancelled', penalty: 'Penalty', claim: 'Claim', ads: 'Ads', tax: 'TCS / TDS', other: 'Other',
+  sale: 'Sale', return: 'Return', rto: 'RTO', cancelled: 'Cancelled', penalty: 'Penalty', offer: 'Offer fee', claim: 'Claim', ads: 'Ads', tax: 'TCS / TDS', other: 'Other',
 };
 
 /** What a line of each type is, for the opened payment. */
@@ -12,6 +12,7 @@ const KIND_NOTE = {
   return: "A return's payment holds the sale, the refund and the return shipping.",
   rto: "An RTO's sale and refund cancel out. It costs the packet, and the goods if they did not come back fine.",
   penalty: 'Taken off your payment by the platform. Nothing else is charged for it.',
+  offer: "Meesho's running affiliate offer: about 1% of the order, taken on the orders it brings. It is expected, so it is never flagged; it still counts against profit.",
   claim: 'Paid to you by the platform.',
   ads: 'Ads, paid for out of your payment.',
   cancelled: 'Money for an order cancelled after it was paid.',

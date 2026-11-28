@@ -3,6 +3,7 @@ import { economicsContext, loadLines } from './lines.js';
 import { packagingRates, packetsLabel } from './packaging.js';
 import { nextEmi, otherCostSteps, otherCostsIn } from './otherCosts.js';
 import { bankSide, isOrderLine } from './payouts.js';
+import { isOfferFee } from './offers.js';
 
 /**
  * Profit from the payments actually received, one payment at a time, on the day it
@@ -41,6 +42,8 @@ export const KINDS = {
   rto: 'RTO',
   cancelled: 'Cancelled order',
   penalty: 'Penalty or recovery',
+  // Meesho's running affiliate offer, about 1% of the order: expected, never flagged (offers.js).
+  offer: 'Affiliate offer fee',
   claim: 'Claim or compensation',
   ads: 'Ads',
   tax: 'TCS / TDS',
@@ -120,7 +123,8 @@ export function loadPayments(db) {
   const state = new Map();
   const out = [];
   for (const s of rows) {
-    const kind = kindOf(s.txn_type);
+    // A recovery of the affiliate offer's fee is its own kind, so it never shows as a penalty.
+    const kind = s.txn_type === 'adjustment' && isOfferFee(s) ? 'offer' : kindOf(s.txn_type);
     const line = s.link_key ? lines.get(`${s.fam}|main|${s.link_key}`) : null;
     const parts = partsOf(s);
     const taxBack = -s.tax_withheld_paise;
