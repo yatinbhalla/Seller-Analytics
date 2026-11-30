@@ -92,7 +92,7 @@ It merges them per order line and works out real profit from every payment recei
   - payment windows
   - packs of 1, 2 and 4 drawing on one shared stock shelf
 - **Automated** the daily routine. A nightly Claude scheduled task downloads the reports in the seller's own Chrome, and a local script works out what's missing, imports it and raises a WhatsApp alert only when something needs attention.
-- **Validated** with 151 automated tests, including golden tests that run on real export files when they are present.
+- **Validated** with 152 automated tests, including golden tests that run on real export files when they are present.
 
 ---
 
@@ -378,14 +378,14 @@ Seller-Analytics/
 | **Parsing** | SheetJS · `pdfjs-dist` · `fflate` · `zod` | Excel/CSV read as text; PDF labels rebuilt line by line; zips unpacked in memory |
 | **AI** | `@google/generative-ai` · Gemini Flash-Lite chain | Function calling over the app's own metrics; free tier is enough |
 | **Automation** | Claude scheduled task + Claude in Chrome · `src/fetch/nightly.js` | Uses the seller's signed-in browser; all catch-up and import logic stays in code |
-| **Tests** | Vitest | 151 tests; golden tests on real exports when `samples/` has them |
+| **Tests** | Vitest | 152 tests; golden tests on real exports when `samples/` has them |
 
 ---
 
 ## 🧪 Testing
 
 ```bash
-npm test          # 151 tests
+npm test          # 152 tests
 npm run build     # production client into dist/
 ```
 

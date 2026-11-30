@@ -434,10 +434,11 @@ export function paymentDay(db, date, f = {}) {
   const lists = side.payouts;
   // One bank payment per platform and reference (NEFT / UTR); Shopsy is paid with Flipkart.
   // A Meesho ads or referral line carries its campaign or reward number, not the bank's:
-  // it was taken from (or added to) that day's Meesho payment.
+  // it was taken from (or added to) that day's Meesho payment. So was an order line with
+  // no reference at all (a file downloaded before Meesho gave the payment its UTR).
   const orderRefs = new Set(events.filter((e) => e.platform === 'meesho' && e.ref && isOrderLine(e)).map((e) => e.ref));
   const dayRef = orderRefs.size === 1 ? [...orderRefs][0] : !orderRefs.size && lists.length === 1 ? lists[0].ref : null;
-  const bankKey = (e) => (e.platform === 'meesho' ? `meesho|${(isOrderLine(e) ? e.ref : dayRef) || ''}` : `flipkart|${e.ref || ''}`);
+  const bankKey = (e) => (e.platform === 'meesho' ? `meesho|${(isOrderLine(e) && e.ref ? e.ref : dayRef) || ''}` : `flipkart|${e.ref || ''}`);
   const groups = [...moneyBy(events, bankKey)];
   const meeshoGroups = groups.filter(([k]) => k.startsWith('meesho|')).length;
   const used = new Set();

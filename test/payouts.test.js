@@ -113,6 +113,18 @@ describe('what reached the bank', () => {
     expect(paymentDay(db, '2026-11-12', { categoryId: 1 }).bankLeftOut).toMatchObject({ why: 'category' });
   });
 
+  it('keeps a day whose order lines came with no bank reference as one payment, once the list has it', () => {
+    const db = makeDb();
+    seedLines(db, [
+      { platform: 'meesho', type: 'claim', date: '2026-11-09', ref: null, paise: -1000 },
+      { platform: 'meesho', type: 'claim', date: '2026-11-09', ref: null, paise: -2000 },
+    ]);
+    savePayouts(db, parsePayoutList(LIST));
+    const d = paymentDay(db, '2026-11-09');
+    expect(d.bank.map((b) => [b.ref, b.payments, b.net, b.loan, b.toBank, b.gap])).toEqual([['UTRTEST0001', 2, -3000, 100000, -103000, 0]]);
+    expect(d.toBank).toBe(-103000);
+  });
+
   it('takes the loan settlements off what reached the bank, not off the profit', () => {
     const db = setup();
     const r = paymentReport(db, { from: '2026-11-01', to: '2026-11-30' }, '2026-11-27');
