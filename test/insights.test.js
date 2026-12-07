@@ -237,6 +237,23 @@ describe('alerts', () => {
     expect(a.counts.high).toBe(3);
   });
 
+  it('filters alerts by their own date, so a recovery on an older order shows in the range it was paid', () => {
+    const db = makeDb();
+    const s = seeder(db);
+    s.order({ key: 'OLD_1', date: '2026-09-01' });
+    s.settlement({ key: 'OLD_1', sale: 20000, net: 17000, paid: '2026-09-12' });
+    s.settlement({ key: 'OLD_1', type: 'adjustment', penalty: -900, net: -900, paid: '2026-10-20' });
+    const deductions = (f) => findAnomalies(db, f, { today: '2026-10-25' }).items.filter((x) => x.type === 'deduction').map((x) => [x.naturalKey, x.date]);
+    expect(deductions({ from: '2026-10-01', to: '2026-10-31' })).toEqual([['meesho|main|OLD_1', '2026-10-20']]);
+    expect(deductions({ from: '2026-09-01', to: '2026-09-30' })).toEqual([]);
+    // The answer is kept until the data changes, so a review shows at once.
+    const first = findAnomalies(db, {}, { today: '2026-10-25' });
+    expect(findAnomalies(db, {}, { today: '2026-10-25' })).toBe(first);
+    setAnomalyReview(db, 'deduction|meesho|main|OLD_1', 'ok');
+    const after = findAnomalies(db, {}, { today: '2026-10-25' });
+    expect([after.reviewedOk, after.items.some((x) => x.type === 'deduction')]).toEqual([1, false]);
+  });
+
   it("never flags Meesho's running affiliate offer of about 1%, but still flags a larger affiliate fee", () => {
     const db = makeDb();
     const s = seeder(db);

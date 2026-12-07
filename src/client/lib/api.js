@@ -23,21 +23,37 @@ export function qs(filters, extra = {}) {
 }
 
 /**
+ * One request per path at a time: when several parts of a page ask for the same report
+ * together (the sidebar's alert badge, Home's tile and its attention list), they share
+ * the answer instead of each waiting their turn at the server.
+ */
+const inflight = new Map();
+function getShared(path) {
+  if (!inflight.has(path)) inflight.set(path, api(path).finally(() => inflight.delete(path)));
+  return inflight.get(path);
+}
+
+/**
  * Fetch on mount and whenever `path` changes. While a refetch runs the previous data
- * stays on screen (the page dims it) — no skeleton flash, no layout jump.
+ * stays on screen (the page dims it) — no skeleton flash, no layout jump. reload()
+ * always asks afresh, since it follows a change the page just made.
  */
 export function useApi(path) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
   const seq = useRef(0);
-  const load = useCallback(() => {
+  const load = useCallback((fresh = false) => {
     const mine = ++seq.current;
     setState((s) => ({ ...s, loading: true }));
-    api(path)
+    (fresh ? api(path) : getShared(path))
       .then((data) => mine === seq.current && setState({ data, error: null, loading: false }))
       .catch((err) => mine === seq.current && setState((s) => ({ ...s, error: err.message, loading: false })));
   }, [path]);
   useEffect(() => {
     if (path) load();
   }, [path, load]);
-  return { ...state, reload: load };
+  const reload = useCallback(() => load(true), [load]);
+  return { ...state, reload };
 }
+
+/** Alerts were marked OK or followed up: the sidebar's badge counts again. */
+export const ALERTS_CHANGED = 'analytics:alerts-changed';

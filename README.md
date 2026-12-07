@@ -92,7 +92,7 @@ It merges them per order line and works out real profit from every payment recei
   - payment windows
   - packs of 1, 2 and 4 drawing on one shared stock shelf
 - **Automated** the daily routine. A nightly Claude scheduled task downloads the reports in the seller's own Chrome, and a local script works out what's missing, imports it and raises a WhatsApp alert only when something needs attention.
-- **Validated** with 152 automated tests, including golden tests that run on real export files when they are present.
+- **Validated** with 153 automated tests, including golden tests that run on real export files when they are present.
 
 ---
 
@@ -249,12 +249,13 @@ Data Health shows what's *missing*. Alerts show what looks *wrong*: each figure 
 
 | Severity | Alert |
 |---|---|
-| **High** | Payout far below usual (before shipping, since Meesho's shipping depends on distance) · penalty, fine or recovery · paid for a cancelled order · a return charged that no returns file shows (once the files cover that time) · one invoice number on two orders · files disagree on an order's invoice number |
+| **High** | Payout far below usual (before shipping, since Meesho's shipping depends on distance) · penalty, fine or recovery · paid for a cancelled order · a return in a payment that no returns file shows (once the files cover that time) · one invoice number on two orders · files disagree on an order's invoice number |
 | **Medium** | Order missing from that day's labels · RTO tracking number differs from the label's AWB · paid on a different amount than invoiced · Flipkart shipping above usual for its zone (often a wrong weight) · commission above usual · sold at a loss · new order from a frequent returner |
 | **Info** | Price far from your lister's price · large quantity on one order |
 
 - **On Home,** the **Needs attention** card counts the high and medium alerts, together with overdue payments and returns open too long.
 - **On the Alerts page,** each alert says what to do. **Mark OK** hides it for good; **Follow up** pins it to the top.
+- **One count everywhere:** the sidebar badge, Home and the Alerts page all count the alerts dated in the range picked at the top. An alert's date is the one the list shows: the payment that raised it, or the sale for a sale's alerts. So a recovery paid this week on an order sold last month counts in this week. A return settled at ₹0 says nothing was charged and asks you to check that the parcel came back.
 - **Thresholds** are in Settings → General.
 - **Nightly:** the job reports new high-severity alerts on WhatsApp.
 
@@ -378,14 +379,14 @@ Seller-Analytics/
 | **Parsing** | SheetJS · `pdfjs-dist` · `fflate` · `zod` | Excel/CSV read as text; PDF labels rebuilt line by line; zips unpacked in memory |
 | **AI** | `@google/generative-ai` · Gemini Flash-Lite chain | Function calling over the app's own metrics; free tier is enough |
 | **Automation** | Claude scheduled task + Claude in Chrome · `src/fetch/nightly.js` | Uses the seller's signed-in browser; all catch-up and import logic stays in code |
-| **Tests** | Vitest | 152 tests; golden tests on real exports when `samples/` has them |
+| **Tests** | Vitest | 153 tests; golden tests on real exports when `samples/` has them |
 
 ---
 
 ## 🧪 Testing
 
 ```bash
-npm test          # 152 tests
+npm test          # 153 tests
 npm run build     # production client into dist/
 ```
 

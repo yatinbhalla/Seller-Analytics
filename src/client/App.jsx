@@ -20,7 +20,9 @@ import Settings from './pages/Settings.jsx';
 import Alerts from './pages/Alerts.jsx';
 import Customers from './pages/Customers.jsx';
 import CustomerDetail from './pages/CustomerDetail.jsx';
-import { useApi } from './lib/api.js';
+import { useEffect } from 'react';
+import { ALERTS_CHANGED, qs, useApi } from './lib/api.js';
+import { useFilters } from './lib/filters.jsx';
 import { AREAS, areaOf } from './lib/areas.jsx';
 
 // Pages whose content is scoped by the date/platform filters.
@@ -33,7 +35,13 @@ export default function App() {
   // A payment day is one date, so only the platform and category filters show there.
   const isDay = pathname.startsWith('/payments/day/');
   const { data: health } = useApi('/reports/health');
-  const { data: alerts } = useApi('/reports/alerts');
+  // The same dates and platforms as the pages, so the badge counts what the Alerts page lists.
+  const { filters } = useFilters();
+  const { data: alerts, reload: reloadAlerts } = useApi(`/reports/alerts${qs(filters)}`);
+  useEffect(() => {
+    window.addEventListener(ALERTS_CHANGED, reloadAlerts);
+    return () => window.removeEventListener(ALERTS_CHANGED, reloadAlerts);
+  }, [reloadAlerts]);
   const problems = health
     ? health.unknownCodes.length + health.codesWithoutCost.length + (health.integrity.ok ? 0 : 1)
     : 0;
@@ -59,7 +67,7 @@ export default function App() {
               <a.Icon className={`h-4 w-4 ${a === area ? '' : a.icon}`} />
               {a.label}
               {badges[a.key] > 0 && (
-                <span className="ml-auto rounded-full bg-red-600 px-1.5 text-[11px] font-semibold text-white" title={a.key === 'alerts' ? 'High-priority alerts' : 'Items need attention'}>
+                <span className="ml-auto rounded-full bg-red-600 px-1.5 text-[11px] font-semibold text-white" title={a.key === 'alerts' ? 'High-priority alerts in the dates picked' : 'Items need attention'}>
                   {badges[a.key]}
                 </span>
               )}

@@ -19,7 +19,7 @@ export const ALERT_TYPES = {
   payout_low: { severity: 'high', label: 'Payout far below usual', hint: 'Compare the fees on this order with the marketplace rate card; raise a ticket if a fee looks wrong.' },
   deduction: { severity: 'high', label: 'Penalty, fine or recovery', hint: 'Money taken back outside a normal sale. Check the reason in the payment file and dispute it if it is not yours.' },
   paid_cancelled: { severity: 'high', label: 'Paid for a cancelled order', hint: 'Usually reversed in a later payment. If it is not, the marketplace may recover it later.' },
-  return_unrecorded: { severity: 'high', label: 'Charged for a return no returns file shows', hint: 'Check whether the item came back. If it did not, raise a claim for a lost return.' },
+  return_unrecorded: { severity: 'high', label: 'Returned in a payment, but in no returns file', hint: 'Check whether the parcel came back to you. If it did not, raise a claim for a lost return.' },
   invoice_dup: { severity: 'high', label: 'One invoice number on two orders', hint: 'Two labels print the same invoice number. Check both PDFs.' },
   id_mismatch: { severity: 'high', label: 'Files disagree on the invoice number', hint: 'The payment or returns file names a different invoice than the label for the same order.' },
   no_label: { severity: 'medium', label: 'Order missing from that day\'s labels', hint: 'A payment or return for an order whose label was not in that day\'s PDF. Check that every label page was uploaded.' },
@@ -74,14 +74,39 @@ function shift(ymd, days) {
 const norm = (s) => (s == null ? null : String(s).trim().toUpperCase() || null);
 
 /**
+ * The alert check reads every order line, buyer and unpaid order: about 3 s on a few
+ * months of data, and every page asks for it, the sidebar's badge too. Its answer changes
+ * only when the data does or the day turns, so the last answer per filter is kept until
+ * then. data_version moves when another process writes (the nightly import), and
+ * total_changes() when this connection does (imports, reviews, settings, costs).
+ */
+const cache = new Map();
+const dataStamp = (db) => `${db.pragma('data_version', { simple: true })}|${db.prepare('SELECT total_changes() AS c').get().c}`;
+
+/**
  * Every current alert.
- *   f       — the usual filters (dates apply to the order or payment date)
+ *   f        — the usual filters. The dates apply to each alert's own date, the one the
+ *              list shows: the payment that raised it, or the sale for a sale's alerts.
+ *              An order sold before the range can have an alert inside it.
  *   reviewed — include alerts marked OK
  */
 export function findAnomalies(db, f = {}, { today = localToday(), reviewed = false } = {}) {
+  const key = JSON.stringify([f.from || null, f.to || null, f.platforms || [], f.categoryId || null, f.productId || null, f.code || null, today, reviewed]);
+  const stamp = dataStamp(db);
+  const hit = cache.get(key);
+  if (hit && hit.db === db && hit.stamp === stamp) return hit.result;
+  const result = computeAnomalies(db, f, today, reviewed);
+  if (cache.size >= 50) cache.clear();
+  cache.set(key, { db, stamp, result });
+  return result;
+}
+
+function computeAnomalies(db, f, today, reviewed) {
   const ctx = economicsContext(db);
   const all = loadLines(db, {});
-  const lines = filterLines(all.filter((l) => (!f.from || !l.sale_date || l.sale_date >= f.from) && (!f.to || !l.sale_date || l.sale_date <= f.to)), f);
+  // Every line under the platform and category filters; the dates are applied to the
+  // alerts themselves at the end.
+  const lines = filterLines(all, f);
   const { perLine } = analyse(all, lines, ctx, null, today);
   const n = (key) => Number(getSetting(db, key));
   const payoutGap = n('alert_payout_gap_pct') / 100;
@@ -162,9 +187,14 @@ export function findAnomalies(db, f = {}, { today = localToday(), reviewed = fal
     const coverFrom = returnsCoverFrom.get(FAM(l.platform));
     if (l.has_return_txn && !l.return_key && l.last_payment_date && l.last_payment_date <= shift(today, -returnWait)
         && coverFrom && l.last_payment_date >= shift(coverFrom, returnWait)) {
+      // Settled at ₹0 (sale and refund cancel out), no money went, but the goods may not have
+      // come back: that is the thing to check.
+      const what = l.return_type === 'rto' ? 'courier return (RTO)' : 'return';
       add('return_unrecorded', l, {
-        title: `${rs(l.settled_net)} settled as a ${l.return_type === 'rto' ? 'courier return (RTO)' : 'return'}`,
-        detail: `The payment on ${l.last_payment_date} treats this order as returned, but no returns file has it.`,
+        title: l.settled_net ? `${rs(l.settled_net)} settled as a ${what}` : `Settled as a ${what}, nothing charged`,
+        detail: l.settled_net
+          ? `The payment on ${l.last_payment_date} treats this order as returned, but no returns file has it.`
+          : `The payment on ${l.last_payment_date} reversed the sale, but no returns file shows the parcel coming back to you.`,
         amountPaise: l.settled_net,
         date: l.last_payment_date,
       });
@@ -279,9 +309,8 @@ export function findAnomalies(db, f = {}, { today = localToday(), reviewed = fal
   // recoveries. Ads and TCS/TDS are expected and left out.
   const charges = db
     .prepare(`SELECT natural_key, platform, txn_type, payment_date, net_paise, breakdown_json FROM settlement_lines
-               WHERE order_item_key IS NULL AND net_paise < 0 AND txn_type NOT IN ('ads', 'tcs', 'tds')
-                 AND (@from IS NULL OR payment_date >= @from) AND (@to IS NULL OR payment_date <= @to)`)
-    .all({ from: f.from || null, to: f.to || null });
+               WHERE order_item_key IS NULL AND net_paise < 0 AND txn_type NOT IN ('ads', 'tcs', 'tds')`)
+    .all();
   for (const c of charges) {
     if (f.platforms?.length && !f.platforms.includes(c.platform)) continue;
     const sheet = (() => { try { return JSON.parse(c.breakdown_json || '{}').sheet; } catch { return null; } })();
@@ -325,10 +354,14 @@ export function findAnomalies(db, f = {}, { today = localToday(), reviewed = fal
     });
   }
 
+  // The date range, on each alert's own date. An alert with no date is always shown.
+  const inRange = (d) => !d || ((!f.from || d >= f.from) && (!f.to || d <= f.to));
+  const dated = items.filter((it) => inRange(it.date));
+
   // Reviews: "OK" hides an alert, "follow up" pins it.
   const reviews = new Map(db.prepare('SELECT key, status, note, reviewed_at FROM anomaly_reviews').all().map((r) => [r.key, r]));
-  for (const it of items) it.review = reviews.get(it.key) || null;
-  const visible = items.filter((it) => reviewed || it.review?.status !== 'ok');
+  for (const it of dated) it.review = reviews.get(it.key) || null;
+  const visible = dated.filter((it) => reviewed || it.review?.status !== 'ok');
   visible.sort((a, b) =>
     (b.review?.status === 'follow_up') - (a.review?.status === 'follow_up') ||
     RANK[a.severity] - RANK[b.severity] ||
@@ -352,7 +385,7 @@ export function findAnomalies(db, f = {}, { today = localToday(), reviewed = fal
   return {
     items: visible,
     counts,
-    reviewedOk: items.filter((it) => it.review?.status === 'ok').length,
+    reviewedOk: dated.filter((it) => it.review?.status === 'ok').length,
     byType: Object.values(byType).sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.count - a.count),
     gaps: { overduePayments: { lines: due.overdue.lines, paise: due.overdue.paise }, staleReturns: { count: staleReturns, days: staleDays } },
   };

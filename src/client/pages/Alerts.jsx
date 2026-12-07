@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { api, qs, useApi } from '../lib/api.js';
+import { ALERTS_CHANGED, api, qs, useApi } from '../lib/api.js';
 import { useFilters } from '../lib/filters.jsx';
 import { n, niceDate, rs } from '../lib/format.js';
 import { Button, Card, Empty, ErrorBox, Loading, PageHeader, PlatformTag, Select, Stat, Status } from '../components/ui.jsx';
@@ -32,6 +32,7 @@ export default function Alerts() {
       await api('/alerts/review', { method: 'POST', body: { keys, status } });
       setConfirmAll(false);
       reload();
+      window.dispatchEvent(new Event(ALERTS_CHANGED));
     } catch (err) {
       setSaveError(err.message);
     } finally {
