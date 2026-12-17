@@ -26,7 +26,7 @@ const num = (v) => Number(String(v ?? '').replace(/[₹,\s]/g, '')) || 0;
 
 function catalogDb() {
   const db = openDb(':memory:');
-  syncCatalog(db, { flipkartDir: process.env.LISTER_FLIPKART_DIR || 'F:/Claude/Flipkart', meeshoDir: process.env.LISTER_MEESHO_DIR || 'F:/Claude/Meesho' });
+  syncCatalog(db, { flipkartDir: process.env.LISTER_FLIPKART_DIR || 'E:/Claude/Flipkart', meeshoDir: process.env.LISTER_MEESHO_DIR || 'E:/Claude/Meesho' });
   return db;
 }
 

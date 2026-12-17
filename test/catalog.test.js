@@ -7,12 +7,12 @@ import { normCode } from '../src/server/catalog/sku.js';
 import { makeDb } from './helpers.js';
 import { addCode } from '../src/server/catalog/manage.js';
 
-const LISTER = 'F:/Claude/Flipkart';
+const LISTER = 'E:/Claude/Flipkart';
 const hasLister = fs.existsSync(`${LISTER}/data/paths`);
 
 describe.skipIf(!hasLister)("against the seller's real lister data", () => {
   const db = openDb(':memory:');
-  syncCatalog(db, { flipkartDir: LISTER, meeshoDir: 'F:/Claude/Meesho' });
+  syncCatalog(db, { flipkartDir: LISTER, meeshoDir: 'E:/Claude/Meesho' });
 
   it('resolves every SKU in both ledgers to a known code', () => {
     const unresolved = db.prepare('SELECT DISTINCT code FROM listings WHERE code NOT IN (SELECT raw FROM v_code_resolved)').all();
@@ -72,7 +72,7 @@ describe.skipIf(!hasLister)("against the seller's real lister data", () => {
   });
 
   it('is safe to run twice', () => {
-    const again = syncCatalog(db, { flipkartDir: LISTER, meeshoDir: 'F:/Claude/Meesho' });
+    const again = syncCatalog(db, { flipkartDir: LISTER, meeshoDir: 'E:/Claude/Meesho' });
     expect(again).toMatchObject({ products: 0, codes: 0, costs: 0, recipes: 0 });
   });
 });

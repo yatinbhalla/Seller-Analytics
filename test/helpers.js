@@ -4,7 +4,7 @@ import { syncCatalog } from '../src/server/catalog/sync.js';
 
 process.env.ANALYTICS_NO_FILE_STORE = '1';
 
-/** A small catalog in the listers' own config shape, so tests never depend on F:\Claude. */
+/** A small catalog in the listers' own config shape, so tests never depend on E:\Claude. */
 export const FIXTURE_PATHS = [
   {
     id: 'wall-hanging-organizer-black-floral-1p', name: 'Wall Hanging Organizer (black multicolour floral, 3 pockets, 10x30 in, pack of 1)',
