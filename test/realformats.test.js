@@ -220,6 +220,28 @@ describe('Flipkart settlement (real layout)', () => {
       { txn_type: 'fines', net_paise: -5000, penalty_paise: -5000 },
     ]);
   });
+
+  it('keeps payments apart when the file has no NEFT ID', async () => {
+    const db = makeDb();
+    const pay = (type, day, net) => xlsx({
+      'Summary of report': [[null, 'Outstanding Report Summary'], [null, `NOTE: This report is for last payment details for ${type} orders only`]],
+      Orders: [['Payment Details'], HEAD, HEAD.map(() => null),
+        r({ 'NEFT ID': 'DISBURSEMENT_CREATED', ' Payment Date': day, 'Bank Settlement Value (Rs.) \n= SUM(J:R)': net, 'Order ID': 'OD1000000000000001',
+          'Order item ID': '1', 'Sale Amount (Rs.)': net, 'Seller SKU': 'WH_MFO/21', Quantity: 1, 'Return Type': 'NA' })],
+    });
+    // One order line with money in three payments, two of them on the same day.
+    const res = await importAll(db, [
+      { buffer: pay('POSTPAID', '2026-12-02', 200), fileName: 'a.xlsx' },
+      { buffer: pay('POSTPAID', '2026-12-16', 100), fileName: 'b.xlsx' },
+      { buffer: pay('PREPAID', '2026-12-16', 10), fileName: 'c.xlsx' },
+    ]);
+    expect(res.map((x) => [x.summary.new, x.summary.rejected, x.summary.money_changed])).toEqual([[1, 0, 0], [1, 0, 0], [1, 0, 0]]);
+    expect(db.prepare('SELECT settlement_ref r, net_paise n FROM settlement_lines ORDER BY n').all()).toEqual([
+      { r: '2026-12-16 PREPAID no NEFT ID in file', n: 1000 },
+      { r: '2026-12-16 POSTPAID no NEFT ID in file', n: 10000 },
+      { r: '2026-12-02 POSTPAID no NEFT ID in file', n: 20000 },
+    ]);
+  });
 });
 
 describe('returns files (real layouts)', () => {

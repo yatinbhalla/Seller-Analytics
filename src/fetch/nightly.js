@@ -53,7 +53,7 @@ const ORDERS_FIRST_RUN_DAYS = 90;
 const DOWNLOAD_NAMES = [
   /^completed_delivered.*\.csv$/i,
   /^intransit.*\.csv$/i,
-  /^meesho_.*PAYMENT.*\.zip$/i,
+  /^meesho_(?!.*OUTSTANDING).*PAYMENT.*\.zip$/i, // an Outstanding file is a forecast, not a payment
   /^off-returns-all-api_.*\.csv$/i,
   /^Cancelled-Orders.*\.csv$/i,
   /^Orders_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}_.*\.csv$/i, // Meesho orders report

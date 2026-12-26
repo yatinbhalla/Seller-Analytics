@@ -140,6 +140,7 @@ Every page is under `https://seller.flipkart.com/index.html#dashboard/…`.
 5. **The files:** each is `<request id>_<timestamp>.xlsx` (about 60 KB), with the same sheets as the settlement sample.
    - On 22 Oct both totals matched the amounts Seller Hub shows for that date, which it rounds (₹X.XXK).
    - Both imported with nothing set aside.
+   - Some files say `DISBURSEMENT_CREATED` where the NEFT ID belongs, and keep saying it when downloaded again (2, 4, 9 and 16 Dec 2026). The app then names the payment by its date and Prepaid or Postpaid, read from the "Summary of report" sheet.
 6. **Missed days:** download every Prepaid or Postpaid row on the list that has an NEFT ID and isn't imported yet. ₹0 rows need nothing.
 
 **The other route,** for a date not on the list (the same rule as Meesho), or if a request fails: Reports Centre → **Request New Report** → Payment Reports → **Settled Transactions** for a date range.

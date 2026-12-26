@@ -61,20 +61,20 @@ const spec = {
 
 const m = (get, name) => field(name, paise, get(name)) ?? 0;
 
-export default excelImporter({
+const importer = excelImporter({
   kind: 'flipkart.settlement',
   platform: 'flipkart',
   entity: 'settlement',
   label: 'Flipkart settlement report',
   spec,
-  row(get) {
+  row(get, _rowNo, { account }) {
     const orderId = field('Order ID', id, get('orderId'));
     // The buyer sub-header row and blank rows between NEFT batches carry no order.
     if (!orderId) return null;
     const net = required('Bank Settlement Value', field('Bank Settlement Value', paise, get('settlementValue')));
     const parsed = parseSku(required('Seller SKU', text(get('sku'))));
-    const neftId = field('NEFT ID', id, get('neftId'));
     const paymentDate = field('Payment Date', date, get('paymentDate'));
+    const neftId = paymentRef(field('NEFT ID', id, get('neftId')), paymentDate, account);
     const returnType = text(get('returnType'));
     const returnStatus = text(get('itemReturnStatus'));
 
@@ -145,8 +145,38 @@ export default excelImporter({
     };
   },
   finish: roundPerNeft,
-  extraTables: ({ sheets }) => otherSheets(sheets),
+  extraTables: ({ sheets }, { account }) => otherSheets(sheets, account),
 });
+
+export default {
+  ...importer,
+  parse: (input, detected, ctx) => importer.parse(input, detected, { ...ctx, account: accountOf(input.sheets) }),
+};
+
+/**
+ * Some payments' files never get their bank reference: the NEFT ID column says
+ * "DISBURSEMENT_CREATED" on every line, even weeks after Seller Hub shows the real one
+ * (2, 4, 9 and 16 Dec 2026). Taken as an ID, that word is shared by different payments,
+ * so an order paid in one and refunded in the next looked like one line with a changed
+ * amount. Such a payment is named by what the file does say — its date and whether it is
+ * the prepaid or the postpaid one — which is the same on every download of it.
+ */
+function paymentRef(neftId, paymentDate, account) {
+  if (!neftId || /\d/.test(neftId)) return neftId;
+  return [paymentDate, account, 'no NEFT ID in file'].filter(Boolean).join(' ');
+}
+
+/** "This report is for last payment details for POSTPAID orders only" → POSTPAID. */
+function accountOf(sheets) {
+  const summary = sheets.find((s) => /^summary of report$/i.test(s.name.trim()));
+  for (const row of (summary?.rows || []).slice(0, 10)) {
+    for (const cell of row || []) {
+      const found = /\b(prepaid|postpaid)\s+orders\b/i.exec(typeof cell === 'string' ? cell : '');
+      if (found) return found[1].toUpperCase();
+    }
+  }
+  return null;
+}
 
 /**
  * Flipkart works in fractions of a paisa (₹178.972 on a line, from 0.1% TCS) and pays
@@ -206,7 +236,7 @@ function kindOf(sheet) {
  * column, spelt a few ways), and turn each row with a value into a line. A row that
  * names an order (MP Fee Rebate) is tied to it; the rest belong to no order.
  */
-function otherSheets(sheets) {
+function otherSheets(sheets, account) {
   const rows = [];
   const rejected = [];
   for (const sheet of sheets) {
@@ -240,8 +270,8 @@ function otherSheets(sheets) {
       if (isBlank(cells[col.value])) return null;
       const amount = field('Settlement Value', paise, cells[col.value]);
       if (amount == null || amount === 0) return null;
-      const neftId = field('NEFT ID', id, cells[col.neft]);
       const when = col.date !== -1 ? field('Payment Date', date, cells[col.date]) : null;
+      const neftId = paymentRef(field('NEFT ID', id, cells[col.neft]), when, account);
       const ref = col.ref !== -1 ? field('ID', id, cells[col.ref]) : null;
       const orderId = col.orderId !== -1 ? field('Order ID', id, cells[col.orderId]) : null;
       const parsed = col.sku !== -1 ? parseSku(cells[col.sku]) : null;
