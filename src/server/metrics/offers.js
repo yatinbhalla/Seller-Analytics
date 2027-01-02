@@ -12,6 +12,11 @@
  */
 export const OFFER_MAX_SHARE = 0.025;
 
+// Meesho's names for the fee: the payment of 31 Dec 2026 was the first to call it
+// "Influencer Commission" (1.3–1.8% of the listed price). The seller confirmed on
+// 1 Jan 2027 that it is the same offer. The 2.5% line applies to both names.
+const OFFER_REASON = /affiliate fee|influencer commission/i;
+
 const parse = (s) => {
   try {
     return JSON.parse(s || '{}') || {};
@@ -24,7 +29,7 @@ const parse = (s) => {
 export function isOfferFee(s) {
   if (s.platform !== 'meesho' || !(s.penalty_paise < 0)) return false;
   const b = parse(s.breakdown_json);
-  if (!/affiliate fee/i.test(b.reason || '')) return false;
+  if (!OFFER_REASON.test(b.reason || '')) return false;
   const listed = Number(b.listingPricePaise);
   return listed > 0 && -s.penalty_paise <= OFFER_MAX_SHARE * listed;
 }

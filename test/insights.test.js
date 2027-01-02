@@ -279,6 +279,23 @@ describe('alerts', () => {
     ]);
   });
 
+  it('treats a small "Influencer Commission" as the same Meesho offer, and flags a larger one', () => {
+    const db = makeDb();
+    const s = seeder(db);
+    const fee = { reason: 'Influencer Commission', listingPricePaise: 20000 };
+    for (const key of ['INF_1', 'INF_2']) {
+      s.order({ key });
+      s.settlement({ key, sale: 20000, net: 17000 });
+    }
+    s.settlement({ key: 'INF_1', type: 'adjustment', penalty: -340, net: -340, breakdown: fee });
+    s.settlement({ key: 'INF_2', type: 'adjustment', penalty: -1400, net: -1400, breakdown: fee });
+    const a = findAnomalies(db, {}, { today: '2026-10-22' });
+    expect(a.items.filter((x) => x.type === 'deduction').map((x) => [x.naturalKey, x.amountPaise]))
+      .toEqual([['meesho|main|INF_2', -1400]]);
+    const adj = loadPayments(db).filter((e) => e.txnType === 'adjustment');
+    expect(adj.map((e) => [e.itemKey, e.kind, e.profit])).toEqual([['INF_1', 'offer', -340], ['INF_2', 'penalty', -1400]]);
+  });
+
   it('Mark OK hides an alert for good; Follow up pins it to the top', () => {
     const db = makeDb();
     const s = seeder(db);
